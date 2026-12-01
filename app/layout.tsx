@@ -20,7 +20,7 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const content = isClerkConfigured()
+  const content = process.env.VERCEL_ENV === "production" && isClerkConfigured()
     ? <ClerkProvider>{children}</ClerkProvider>
     : children;
 

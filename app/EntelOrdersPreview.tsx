@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { Boxes, ClipboardList } from "lucide-react";
 import { z } from "zod";
+import styles from "./EntelOrdersPreview.module.css";
 
 const stages = ["Programado", "Transporte asignado", "En ruta", "Recogido", "En tránsito al almacén", "Recibido en almacén", "Conciliado"] as const;
 const statuses = [...stages, "Con incidencia", "Cancelado"] as const;
@@ -190,7 +191,7 @@ export default function EntelOrdersPreview({ opened }: { opened: boolean }) {
   }
 
   return <div className="f1-portal">
-    <main className="module-portal-main" style={{ display: "grid", gap: 16 }}>
+    <main className={`module-portal-main ${styles.preview}`} style={{ display: "grid", gap: 16 }}>
       <nav aria-label="Control de Equipos ENTEL" style={actions}>
         <Link className="secondary-button" href="/?modulo=equipos"><Boxes size={18} /> Control de Equipos ENTEL</Link>
         <Link className={opened ? "primary-button" : "secondary-button"} href="/?modulo=equipos&vista=seguimiento-pedidos" aria-current={opened ? "page" : undefined}>
