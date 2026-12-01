@@ -1,3 +1,4 @@
+import EntelOrdersPreview from "./EntelOrdersPreview";
 import { redirect } from "next/navigation";
 import ModuleHome from "./ModuleHome";
 import KardexApp from "./KardexApp";
@@ -13,6 +14,11 @@ import { isClerkConfigured, missingDeploymentConfig } from "./deployment-config"
 export const dynamic = "force-dynamic";
 
 export default async function Home({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  if (process.env.VERCEL_ENV !== "production") {
+    const params = await searchParams;
+    return <EntelOrdersPreview opened={params.modulo === "equipos" && params.vista === "seguimiento-pedidos"} />;
+  }
+
   const missingConfig = missingDeploymentConfig();
   if (missingConfig.length) {
     return <DeploymentSetupScreen missing={missingConfig} />;

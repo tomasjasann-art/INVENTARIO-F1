@@ -8,14 +8,14 @@ function run(args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-const fallbackDatabaseUrl = process.env.POSTGRES_URL || process.env.SUPABASE_DB_URL;
-if (!process.env.DATABASE_URL && fallbackDatabaseUrl) process.env.DATABASE_URL = fallbackDatabaseUrl;
-
-if (process.env.DATABASE_URL?.trim()) {
-  console.log("DATABASE_URL detectada: aplicando migraciones PostgreSQL pendientes…");
-  run(["db:migrate"]);
-} else {
-  console.log("DATABASE_URL no configurada: se omite la migración y se genera la pantalla de configuración.");
+if (process.env.VERCEL_ENV === "production") {
+  throw new Error("Esta rama solo se puede compilar para validación.");
 }
 
+for (const name of Object.keys(process.env)) {
+  if (/DATABASE_URL|POSTGRES|SUPABASE|CLERK/.test(name)) delete process.env[name];
+}
+
+run(["exec", "tsc", "--noEmit"]);
+run(["lint"]);
 run(["exec", "next", "build"]);
