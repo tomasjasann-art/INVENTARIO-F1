@@ -12,13 +12,16 @@ const orderSchema = z.object({
   number: z.string().regex(/^\d+$/), scheduled: z.string(), contact: z.string(),
   items: z.array(itemSchema).min(1), notes: z.string(), transport: z.string(),
   plate: z.string(), driver: z.string(), pickedUp: z.string(), status: z.enum(statuses),
+  guide: z.string().default(""),
+  evidence: z.array(z.object({ name: z.string(), data: z.string() })).default([]),
+  received: z.record(z.string(), z.number().int().nonnegative()).default({}),
   history: z.array(z.object({ status: z.enum(statuses), at: z.string(), note: z.string() })),
 });
 type Order = z.infer<typeof orderSchema>;
 const empty = { number: "", scheduled: "", contact: "", notes: "", transport: "", plate: "", driver: "", pickedUp: "" };
 const example: Order = {
   ...empty,
-  number: "13580036", scheduled: "2026-12-02T11:00", status: "Programado", history: [],
+  number: "13580036", scheduled: "2026-12-02T11:00", status: "Programado", history: [], guide: "", evidence: [], received: {},
   items: [{ code: "ENT96007525", quantity: 1, bay: "Nave 2" }, { code: "ENT96008433", quantity: 12, bay: "Nave 1" }],
 };
 
@@ -123,16 +126,31 @@ export default function EntelOrdersPreview({ opened }: { opened: boolean }) {
     setMessage(persisted ? "Pedido guardado en este navegador." : "Pedido guardado temporalmente. El navegador bloqueó el almacenamiento local.");
   }
 
-  function update(event: FormEvent<HTMLFormElement>) {
+  async function update(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!current) return;
     const data = new FormData(event.currentTarget);
     const status = z.enum(statuses).parse(data.get("status"));
     const note = String(data.get("reason") ?? "").trim();
     const contact = String(data.get("contact") ?? "").trim();
+    const newFiles = data.getAll("evidence").filter((field): field is File => field instanceof File && field.size > 0);
+    if (current.evidence.length + newFiles.length > 3 || newFiles.some(file => !["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 750_000)) {
+      setMessage("Adjunta hasta tres fotos JPG, PNG o WEBP de máximo 750 KB cada una."); return;
+    }
+    let evidence = current.evidence;
+    try {
+      evidence = [...evidence, ...await Promise.all(newFiles.map(file => new Promise<Order["evidence"][number]>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve({ name: file.name, data: String(reader.result) });
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      })))];
+    } catch {
+      setMessage("No se pudo leer una de las fotos."); return;
+    }
     const latest = read(snapshot());
     const order = latest.find(entry => entry.number === current.number);
-    if (!order || order.status !== current.status || order.history.length !== current.history.length) {
+    if (!order || JSON.stringify(order) !== JSON.stringify(current)) {
       setMessage("El pedido cambió en otra pestaña. Revisa su estado y vuelve a intentar."); return;
     }
     if (status !== order.status && (status === "Con incidencia" || status === "Cancelado") && !note) {
@@ -148,8 +166,17 @@ export default function EntelOrdersPreview({ opened }: { opened: boolean }) {
     if (status === "Recogido" && !changes.pickedUp) {
       setMessage("Ingresa la fecha y hora efectivas del recojo."); return;
     }
+    const received: Order["received"] = {};
+    for (const [index] of order.items.entries()) {
+      const value = data.get("received-" + index);
+      if (typeof value === "string" && value !== "") received[index] = Number(value);
+    }
+    if (status === "Conciliado" && order.items.some((item, index) => received[index] !== item.quantity)) {
+      setMessage("Para conciliar, las cantidades de prueba del Kardex deben coincidir en todas las líneas."); return;
+    }
+    const guide = String(data.get("guide") ?? "").trim();
     const at = new Date().toISOString();
-    const next = { ...order, ...changes, contact, status, history: status !== order.status ? [...order.history, { status, at, note }] : order.history };
+    const next = { ...order, ...changes, contact, guide, evidence, received, status, history: status !== order.status ? [...order.history, { status, at, note }] : order.history };
     const persisted = save(latest.map(entry => entry.number === next.number ? next : entry));
     setMessage(persisted ? "Seguimiento actualizado en este navegador." : "Cambio temporal. El navegador bloqueó el almacenamiento local.");
   }
@@ -223,6 +250,19 @@ export default function EntelOrdersPreview({ opened }: { opened: boolean }) {
               {transportKeys.map(key => <label style={label} key={key}>{transportLabels[key]}
               <input type={key === "pickedUp" ? "datetime-local" : "text"} name={key} defaultValue={current[key]} placeholder="Pendiente" />
             </label>)}</div>
+            <div style={fields}>
+              <label style={label}>Guía de remisión<input name="guide" defaultValue={current.guide} /></label>
+              <label style={label}>Fotos de recojo o recepción<input type="file" name="evidence" accept="image/jpeg,image/png,image/webp" multiple /></label>
+            </div>
+            {current.evidence.length > 0 && <ul>{current.evidence.map((file, index) => <li key={index}><a href={file.data} download={file.name}>{file.name}</a></li>)}</ul>}
+            <fieldset style={fields}>
+              <legend>Conciliación con Kardex de prueba</legend>
+              {current.items.map((item, index) => <label key={index} style={label}>
+                {item.code} · {item.bay} · {item.quantity} programadas
+                <input name={"received-" + index} aria-label={"Cantidad Kardex " + item.code + " " + item.bay} type="number" min="0" step="1" defaultValue={current.received[index] ?? ""} />
+                {current.received[index] !== undefined && <small>Diferencia registrada: {current.received[index] - item.quantity}</small>}
+              </label>)}
+            </fieldset>
             <div style={fields}>
               <label style={label}>Estado del pedido<select name="status" defaultValue={current.status}>{allowedStatuses(current).map(status => <option key={status}>{status}</option>)}</select></label>
               <label style={label}>Motivo de incidencia o cancelación<input name="reason" /></label>
