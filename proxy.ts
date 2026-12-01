@@ -14,7 +14,8 @@ const clerkHandler = clerkConfigured ? clerkMiddleware() : null;
 
 export default async function proxy(request: NextRequest, event: NextFetchEvent) {
   if (process.env.VERCEL_ENV !== "production") {
-    return request.nextUrl.pathname === "/" ? NextResponse.next() : new NextResponse(null, { status: 404 });
+    const readOnly = request.method === "GET" || request.method === "HEAD";
+    return readOnly && request.nextUrl.pathname === "/" ? NextResponse.next() : new NextResponse(null, { status: 404 });
   }
 
   const response = clerkHandler

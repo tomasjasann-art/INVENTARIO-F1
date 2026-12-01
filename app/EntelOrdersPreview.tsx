@@ -129,6 +129,7 @@ export default function EntelOrdersPreview({ opened }: { opened: boolean }) {
     const data = new FormData(event.currentTarget);
     const status = z.enum(statuses).parse(data.get("status"));
     const note = String(data.get("reason") ?? "").trim();
+    const contact = String(data.get("contact") ?? "").trim();
     const latest = read(snapshot());
     const order = latest.find(entry => entry.number === current.number);
     if (!order || order.status !== current.status || order.history.length !== current.history.length) {
@@ -148,7 +149,7 @@ export default function EntelOrdersPreview({ opened }: { opened: boolean }) {
       setMessage("Ingresa la fecha y hora efectivas del recojo."); return;
     }
     const at = new Date().toISOString();
-    const next = { ...order, ...changes, status, history: status !== order.status ? [...order.history, { status, at, note }] : order.history };
+    const next = { ...order, ...changes, contact, status, history: status !== order.status ? [...order.history, { status, at, note }] : order.history };
     const persisted = save(latest.map(entry => entry.number === next.number ? next : entry));
     setMessage(persisted ? "Seguimiento actualizado en este navegador." : "Cambio temporal. El navegador bloqueó el almacenamiento local.");
   }
@@ -217,7 +218,9 @@ export default function EntelOrdersPreview({ opened }: { opened: boolean }) {
             <tbody>{current.items.map((item, index) => <tr key={index}><td>{item.code}</td><td>{item.quantity}</td><td>{item.bay}</td></tr>)}</tbody>
           </table>
           <form key={JSON.stringify(current)} onSubmit={update} style={{ display: "grid", gap: 12 }}>
-            <div style={fields}>{transportKeys.map(key => <label style={label} key={key}>{transportLabels[key]}
+            <div style={fields}>
+              <label style={label}>Responsable o referencia<input name="contact" defaultValue={current.contact} /></label>
+              {transportKeys.map(key => <label style={label} key={key}>{transportLabels[key]}
               <input type={key === "pickedUp" ? "datetime-local" : "text"} name={key} defaultValue={current[key]} placeholder="Pendiente" />
             </label>)}</div>
             <div style={fields}>
