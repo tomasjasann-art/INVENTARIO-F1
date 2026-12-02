@@ -110,7 +110,9 @@ export default function EntelOrdersPreview({ opened }: { opened: boolean }) {
   function importEmail() {
     const subject = email.match(/DESPACHO\s+F1\s*\/\/\s*(\d+)\s*\/\/\s*([^\r\n]+)/i);
     const order = email.match(/(?:N[.°º]?\s*)?pedido(?:\s+ENTEL)?\s*[:#-]?\s*(\d+)/i);
-    const appointment = email.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b\s*(?:(?:hora\s*[:.]?|a las)\s*)?(\d{1,2}):(\d{2})(?:[ \t]*([ap])\.?[ \t]*m\.?)?/i);
+    const labeledDate = email.search(/\bfecha[ \t]*:/i);
+    const scheduleText = labeledDate >= 0 ? email.slice(labeledDate) : email;
+    const appointment = scheduleText.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b\s*(?:(?:hora\s*[:.]?|a las)\s*)?(\d{1,2}):(\d{2})(?:[ \t]*([ap])\.?[ \t]*m\.?)?/i);
     const contact = email.match(/(?:responsable|referencia)\s*[:\t]\s*([^\r\n]+)/i);
     const coordinator = email.match(/coordinador(?:a)?\s+ENTEL\s*[:\t]\s*([^\r\n]+)/i);
     const tabular = Array.from(email.matchAll(/^\s*(\d+)[\t|]+(ENT[A-Z0-9]+)[\t|]+([^\t|\r\n]+)[\t|]+(\d+)[\t|]+[^\t|\r\n]+[\t|]+(Nave\s+\w+)/gim),
