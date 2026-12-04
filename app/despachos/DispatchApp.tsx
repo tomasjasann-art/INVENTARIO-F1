@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarDays, FileText, History, Pencil, Plus, Search, X } from "lucide-react";
+import { CalendarDays, CheckCircle2, Clock3, FileText, FilterX, History, Pencil, Plus, Search, X } from "lucide-react";
 import F1Header from "../F1Header";
-import { canPostVoucher, canUpdateDispatch, emptyProvince, guideLimit, periodFor, provinceFields, requestFields, statuses, transportKinds, usesTransportRuc, type Dispatch, type DispatchHistory } from "../../lib/dispatch";
+import DispatchOverview from "./DispatchOverview";
+import { canPostVoucher, canUpdateDispatch, departmentFor, emptyProvince, guideLimit, periodFor, provinceFields, requestFields, shippingDepartments, statuses, transportKinds, usesTransportRuc, type Dispatch, type DispatchHistory } from "../../lib/dispatch";
 import "./dispatch.css";
 
 const api = "/api/dispatches";
@@ -61,6 +62,7 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
   const [filter, setFilter] = useState("");
   const [routeFilter, setRouteFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [departmentFilter, setDepartmentFilter] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -143,7 +145,10 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
   }
 
   const search = filter.trim().toLocaleLowerCase("es-PE");
+  const departments = [...new Set(rows.map(departmentFor).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es-PE"));
+  const periodLabel = [from, ...(from === to ? [] : [to])].map(date => dateFormat.format(new Date(date))).join(" al ");
   const visible = rows.filter(row => (!statusFilter || row.status === statusFilter) &&
+    (!departmentFilter || departmentFor(row) === departmentFilter) &&
     (!routeFilter || (row.route ?? "Sin clasificar") === routeFilter) &&
     [row.site, row.project, row.ruc, row.contractor, row.businessName, row.transportRuc, row.transportCompany,
       row.coordinatorEntel, row.coordinatorF1, row.destination, row.provinceDetails?.department]
@@ -157,16 +162,11 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
       onSettings={role === "ADMINISTRADOR" ? () => router.push("/despachos/accesos") : undefined} />
     <main className="dispatch-main">
       <h1>Programación de Despachos</h1>
-      <div className="dispatch-summary" aria-label="Resumen del periodo">
-        <div><strong>{rows.length}</strong><span>Solicitudes</span></div>
-        {statuses.map(status => <button key={status} type="button" data-status={status} aria-pressed={statusFilter === status}
-          onClick={() => setStatusFilter(statusFilter === status ? "" : status)}>
-          <strong>{rows.filter(row => row.status === status).length}</strong><span>{status}</span>
-        </button>)}
-      </div>
+      <DispatchOverview rows={rows} range={periodLabel} statusFilter={statusFilter} onStatus={setStatusFilter}
+        routeFilter={routeFilter} onRoute={setRouteFilter} />
       <div className="dispatch-toolbar dispatch-panel" aria-label="Filtros de solicitudes">
         <label className="dispatch-search"><Search size={17} aria-hidden /><input type="search" aria-label="Buscar solicitudes"
-          placeholder="Buscar site, proyecto, RUC o coordinador…" value={filter} onChange={event => setFilter(event.target.value)} /></label>
+          placeholder="Buscar site, RUC o coordinador…" value={filter} onChange={event => setFilter(event.target.value)} /></label>
         <div className="dispatch-controls">
           <select aria-label="Vista del calendario" value={weekly ? "week" : "day"} onChange={event => { setLoading(true); setWeekly(event.target.value === "week"); }}>
             <option value="week">Semanal</option><option value="day">Diaria</option>
@@ -183,6 +183,14 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
           <select aria-label="Filtrar por estado" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
             <option value="">Estado: Todos</option>{statuses.map(status => <option key={status}>{status}</option>)}
           </select>
+          <select aria-label="Filtrar por departamento" value={departmentFilter} onChange={event => setDepartmentFilter(event.target.value)}>
+            <option value="">Departamento: Todos</option>
+            {departmentFilter && !departments.includes(departmentFilter) && <option>{departmentFilter}</option>}
+            {departments.map(department => <option key={department}>{department}</option>)}
+          </select>
+          <button type="button" className="dispatch-icon" aria-label="Limpiar filtros" title="Limpiar filtros"
+            disabled={!filter && !routeFilter && !statusFilter && !departmentFilter}
+            onClick={() => { setFilter(""); setRouteFilter(""); setStatusFilter(""); setDepartmentFilter(""); }}><FilterX size={17} aria-hidden /></button>
           {editable && <button type="button" className="dispatch-primary" onClick={() => open(newRequest(day), "request")}>
             <Plus size={17} aria-hidden /> Nueva solicitud
           </button>}
@@ -191,22 +199,26 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
 
       <section className="dispatch-panel dispatch-matrix" aria-label="Matriz de solicitudes">
         <div className="dispatch-table-wrap" tabIndex={0} aria-label="Tabla con desplazamiento horizontal">
-          <table><thead><tr>{["Site / dirección", "Contrata / RUC", "Coordinadores", "Proyecto", "Fecha", "Transporte", "Estado", "Documentos", "Acciones"].map(label =>
+          <table><thead><tr>{["Site / dirección", "Contrata / RUC", "Coordinadores", "Departamento de envío", "Fecha", "Transporte", "Estado", "Documentos", "Acciones"].map(label =>
             <th scope="col" key={label}>{label}</th>)}</tr></thead>
           <tbody>{visible.map(row => <tr key={row.id}>
             <td><button type="button" className="dispatch-site" onClick={() => open(row, "details")}>{row.site}</button><small>{row.siteAddress || row.destination}</small>
-              {row.provinceDetails && <small>{row.provinceDetails.province}, {row.provinceDetails.department}</small>}</td>
+              {row.provinceDetails?.district && <small>{row.provinceDetails.district}</small>}</td>
             <td><strong>{row.businessName || row.contractor || "—"}</strong>{row.ruc && <small>{row.ruc}</small>}</td>
             <td>{row.coordinatorEntel && <span><small>ENTEL</small> {row.coordinatorEntel}</span>}
               {row.coordinatorF1 && <span><small>F1</small> {row.coordinatorF1}</span>}
               {!row.coordinatorEntel && !row.coordinatorF1 && "—"}</td>
-            <td>{row.project || "—"}</td>
+            <td>{departmentFor(row) ? <><span className="dispatch-department">{departmentFor(row)}</span>
+              {row.provinceDetails?.province && <small>{row.provinceDetails.province}</small>}</> : "—"}</td>
             <td><span className="dispatch-date"><CalendarDays size={14} aria-hidden /> {dateFormat.format(new Date(row.day))}</span>{row.time && <small>{row.time}</small>}</td>
             <td><strong>{row.transportCompany || row.transport || "—"}</strong><small>{[row.transportKind, row.route].filter(Boolean).join(" · ")}</small></td>
             <td>{canUpdateDispatch(role) && (role !== "ALMACEN" || row.status !== "Despachado")
               ? <button type="button" className="dispatch-status" data-status={row.status} aria-haspopup="dialog"
-                aria-label={`Cambiar estado de ${row.site}: ${row.status}`} onClick={() => open(row, "status")}>{row.status} ▾</button>
-              : <span className="dispatch-status" data-status={row.status}>{row.status}</span>}</td>
+                aria-label={`Cambiar estado de ${row.site}: ${row.status}`} onClick={() => open(row, "status")}>
+                  {row.status === "Despachado" ? <CheckCircle2 size={13} aria-hidden /> : <Clock3 size={13} aria-hidden />}{row.status} ▾</button>
+              : <span className="dispatch-status" data-status={row.status}>
+                {row.status === "Despachado" ? <CheckCircle2 size={13} aria-hidden /> : <Clock3 size={13} aria-hidden />}{row.status}
+              </span>}</td>
             <td>{row.guideName && <a href={`${api}?guide=${row.id}`}><FileText size={14} aria-hidden /> GR</a>}
               {row.voucherName && canPostVoucher(role) && <a href={`${api}?voucher=${row.id}`}>Voucher</a>}
               {row.route === "Provincia" && row.status === "Despachado" && !row.voucherName && <small>Voucher pendiente</small>}
@@ -223,7 +235,7 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
           </tr>)}</tbody></table>
         </div>
         <div className="dispatch-table-footer">
-          <span>{dateFormat.format(new Date(from))}{from !== to && ` al ${dateFormat.format(new Date(to))}`}</span>
+          <span>{periodLabel}</span>
           <p role="status">{loading ? "Cargando…" : !visible.length ? "Sin solicitudes para esta selección." : `${visible.length} solicitudes`}</p>
         </div>
       </section>
@@ -255,7 +267,7 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
             {[...Object.entries(requestFields).filter(([field]) => field !== "day" && field !== "site").map(([field, label]) =>
               [label, draft[field as keyof typeof requestFields]]), ["Razón social de la contrata", draft.businessName || draft.contractor],
               ["RUC del transportista", draft.transportRuc], ["Transportista o servicio", draft.transportCompany || draft.transport], ["Estado", draft.status],
-              ["Tipo de despacho", draft.route], ["Observaciones", draft.notes],
+              ["Tipo de despacho", draft.route], ["Departamento de envío", departmentFor(draft)], ["Observaciones", draft.notes],
               ...(draft.provinceDetails ? provinceColumns.map(([field, label]) => [label, draft.provinceDetails?.[field]]) : [])]
               .filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
           </dl>}
@@ -306,6 +318,10 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
                 const route = event.target.value as Dispatch["route"];
                 setDraft({ ...draft, route, provinceDetails: route === "Provincia" ? draft.provinceDetails ?? emptyProvince : undefined });
               }}><option value="" disabled>Seleccionar</option><option>Local</option><option>Provincia</option></select></label>
+              {draft.route !== "Provincia" && <label>Departamento de envío<select value={draft.shippingDepartment ?? ""}
+                onChange={event => setDraft({ ...draft, shippingDepartment: (event.target.value || undefined) as Dispatch["shippingDepartment"] })}>
+                <option value="">Seleccionar</option>{shippingDepartments.map(department => <option key={department}>{department}</option>)}
+              </select></label>}
               <label className="dispatch-wide">Consignatarios<textarea required={!draft.revision} maxLength={1000} value={draft.consignees ?? ""}
                 onChange={event => setDraft({ ...draft, consignees: event.target.value })} /></label>
               <label className="dispatch-wide">Observaciones<textarea maxLength={2000} value={draft.notes}

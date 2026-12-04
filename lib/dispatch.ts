@@ -4,6 +4,9 @@ export const priorities = ["Urgente", "Alta", "Media", "Baja"] as const;
 export const statuses = ["Programado", "Despachado", "Stand by"] as const;
 export const transportKinds = ["Bus", "Carguero", "Motorizado", "Aplicativo"] as const;
 export const usesTransportRuc = (kind?: string) => kind === "Bus" || kind === "Carguero";
+export const shippingDepartments = ["Amazonas", "Áncash", "Apurímac", "Arequipa", "Ayacucho", "Cajamarca", "Callao", "Cusco",
+  "Huancavelica", "Huánuco", "Ica", "Junín", "La Libertad", "Lambayeque", "Lima", "Loreto", "Madre de Dios", "Moquegua",
+  "Pasco", "Piura", "Puno", "San Martín", "Tacna", "Tumbes", "Ucayali"] as const;
 export const daySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(day => {
   const date = new Date(day);
   return Number.isFinite(+date) && date.toISOString().slice(0, 10) === day;
@@ -34,6 +37,7 @@ export const dispatchSchema = z.object({
   notes: z.string().trim().max(2000),
   route: z.enum(["Local", "Provincia"]).optional(),
   provinceDetails: provinceSchema.optional(),
+  shippingDepartment: z.enum(shippingDepartments).optional(),
   coordinatorEntel: text.optional(),
   coordinatorF1: text.optional(),
   contractor: text.optional(),
@@ -51,6 +55,12 @@ export const dispatchSchema = z.object({
 }).transform(row => row.route === "Provincia" ? row : { ...row, provinceDetails: undefined });
 export type Dispatch = z.infer<typeof dispatchSchema> & { guideName?: string | null; voucherName?: string | null; pickupKey?: string | null };
 export type DispatchHistory = { revision: number; changedAt: string; actor: string; data: Dispatch; guideName: string | null; voucherName?: string | null };
+export function departmentFor(row: Dispatch) {
+  const value = row.provinceDetails?.department || row.shippingDepartment || "";
+  const normalize = (name: string) => name.trim().normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es-PE");
+  const destination = normalize(value || row.destination);
+  return shippingDepartments.find(department => normalize(department) === destination) ?? value.trim();
+}
 export const requestFields = {
   coordinatorEntel: "Coordinador ENTEL", coordinatorF1: "Coordinador F1", project: "Proyecto",
   ruc: "RUC de la contrata", site: "Site", siteAddress: "Dirección del site", day: "Fecha de despacho",
