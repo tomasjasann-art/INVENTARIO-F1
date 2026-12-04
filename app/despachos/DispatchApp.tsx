@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import F1Header from "../F1Header";
-import { dispatchSchema, guideLimit, periodFor, priorities, statuses, type Dispatch, type DispatchHistory } from "../../lib/dispatch";
+import { canUpdateDispatch, dispatchSchema, guideLimit, periodFor, priorities, statuses, type Dispatch, type DispatchHistory } from "../../lib/dispatch";
 import "./dispatch.css";
 
 const api = "/api/dispatches";
@@ -28,6 +28,8 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
   const [weekly, setWeekly] = useState(true);
   const [rows, setRows] = useState<Dispatch[]>([]);
   const [draft, setDraft] = useState<Dispatch | null>(null);
+  const [statusOnly, setStatusOnly] = useState(false);
+  const [statusFilter, setStatusFilter] = useState("");
   const [guide, setGuide] = useState<File | null>(null);
   const [history, setHistory] = useState<{ site: string; entries: DispatchHistory[] } | null>(null);
   const [notice, setNotice] = useState("");
@@ -36,7 +38,13 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const editorHeading = useRef<HTMLHeadingElement>(null);
+  const editingId = draft?.id;
   const { from, to } = periodFor(day, weekly);
+
+  useEffect(() => {
+    if (editingId) editorHeading.current?.focus();
+  }, [editingId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -52,8 +60,9 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
     setRefresh(value => value + 1);
   }
 
-  function edit(row: Dispatch) {
+  function edit(row: Dispatch, changeStatus = false) {
     setDraft(row);
+    setStatusOnly(changeStatus);
     setGuide(null);
     setError("");
     setNotice("");
@@ -68,12 +77,13 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
       if (!validated.success) throw new Error(validated.error.issues[0].message);
       if (guide && guide.size > guideLimit) throw new Error("La guía supera los 3 MB.");
       const body = new FormData();
+      if (statusOnly) body.set("mode", "status");
       body.set("dispatch", JSON.stringify(validated.data));
       if (guide) body.set("guide", guide);
       await request<Dispatch[]>("", { method: "POST", body });
       setDraft(null);
       setGuide(null);
-      setNotice("Despacho guardado.");
+      setNotice(statusOnly ? "Actualización guardada en el historial." : "Despacho guardado.");
       reload();
     } catch (problem) { setError((problem as Error).message); }
     finally { setBusy(false); }
@@ -144,10 +154,12 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
     } catch (problem) { setError((problem as Error).message); }
   }
 
-  const visible = rows.filter(row => [row.site, row.project, row.destination, row.transport].some(
+  const visible = rows.filter(row => (!statusFilter || row.status === statusFilter) && [row.site, row.project, row.destination, row.transport].some(
     value => value.toLocaleLowerCase("es-PE").includes(filter.trim().toLocaleLowerCase("es-PE"))
   ));
   const issue = error && <p role="alert" className="dispatch-error">{error}</p>;
+  const counts = statuses.map(status => rows.filter(row => row.status === status).length);
+  const completed = rows.length ? Math.round(counts[1] / rows.length * 100) : 0;
 
   return <div className="f1-portal">
     <F1Header title="Programación de Despachos" name={name} role={role} signOut={signOut} onRefresh={reload} loading={loading} />
@@ -157,9 +169,41 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
         {editable && <button type="button" className="dispatch-primary" disabled={busy || !!draft} onClick={() => edit(empty(day))}>Nuevo despacho</button>}
       </div>
       <div className="dispatch-summary" aria-label="Resumen del periodo">
-        {statuses.map(status => <div key={status}><span>{status}</span><strong>{rows.filter(row => row.status === status).length}</strong></div>)}
-        <div><span>Unidades programadas en el periodo</span><strong>{rows.reduce((sum, row) => sum + row.quantity, 0)}</strong></div>
+        <div><strong>{rows.length}</strong><span>Despachos del periodo</span></div>
+        {statuses.map((status, index) => <button key={status} type="button" data-status={status} aria-pressed={statusFilter === status}
+          onClick={() => setStatusFilter(statusFilter === status ? "" : status)}><strong>{counts[index]}</strong><span>{status}</span></button>)}
+        <div><strong>{rows.reduce((sum, row) => sum + row.quantity, 0)}</strong><span>Unidades del periodo</span></div>
       </div>
+      <section className="dispatch-progress" aria-label="Avance de despacho">
+        <div><h2>Avance de despacho</h2><span>{counts[1]} de {rows.length} despachos completados</span></div>
+        <progress aria-label="Porcentaje de despachos completados" value={completed} max={100} />
+        <strong>{completed}%</strong>
+      </section>
+      {role === "ADMINISTRADOR" && <details className="dispatch-panel dispatch-warehouse">
+        <summary>Acceso de Almacén</summary>
+        <form className="dispatch-toolbar" onSubmit={async event => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+          const username = String(new FormData(form).get("warehouseUser") ?? "").trim();
+          const enabled = submitter?.value !== "revoke";
+          setBusy(true);
+          setError("");
+          setNotice("");
+          try {
+            await request("?warehouse", { method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ username, enabled }) });
+            setNotice(enabled ? `Acceso de Almacén habilitado para ${username}.` : `Acceso de Almacén retirado para ${username}.`);
+            form.reset();
+          } catch (problem) { setError((problem as Error).message); }
+          finally { setBusy(false); }
+        }}>
+          <label>Usuario de Logística F1<input name="warehouseUser" required maxLength={100} autoComplete="off" /></label>
+          <button value="grant" disabled={busy || !!draft}>Habilitar Almacén</button>
+          <button value="revoke" disabled={busy || !!draft}>Retirar acceso</button>
+        </form>
+        <p>Usa una cuenta activa con rol Solo lectura. El permiso se aplica únicamente a los estados y las guías de Despachos.</p>
+      </details>}
       <section className="dispatch-panel" aria-label="Matriz de despachos">
         <div className="dispatch-toolbar">
           <label>Vista<select value={weekly ? "week" : "day"} onChange={event => { setLoading(true); setWeekly(event.target.value === "week"); }}>
@@ -173,6 +217,9 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
             }
           }} /></label>
           <label>Buscar<input type="search" value={filter} placeholder="Site, proyecto o transporte" onChange={event => setFilter(event.target.value)} /></label>
+          <label>Estado<select value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+            <option value="">Todos</option>{statuses.map(status => <option key={status}>{status}</option>)}
+          </select></label>
           {editable && <div className="dispatch-import">
             <button type="button" onClick={() => void template().catch(() => setError("No se pudo descargar la plantilla."))}>Descargar plantilla Excel</button>
             <label>Importar Excel<input type="file" accept=".xlsx,.xls" disabled={busy || !!draft} onChange={event => {
@@ -186,10 +233,10 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
         {!draft && issue}
         {notice && <p role="status">{notice}</p>}
         {draft && <form className="dispatch-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
-          <h2>{draft.revision ? `Editar ${draft.site}` : "Nuevo despacho"}</h2>
+          <h2 ref={editorHeading} tabIndex={-1}>{statusOnly ? `Actualizar estado · ${draft.site}` : draft.revision ? `Editar ${draft.site}` : "Nuevo despacho"}</h2>
           {issue}
           <div className="dispatch-inputs">
-            <label>Fecha<input required type="date" value={draft.day} onChange={event => setDraft({ ...draft, day: event.target.value })} /></label>
+            {!statusOnly && <><label>Fecha<input required type="date" value={draft.day} onChange={event => setDraft({ ...draft, day: event.target.value })} /></label>
             <label>Hora<input type="time" value={draft.time} onChange={event => setDraft({ ...draft, time: event.target.value })} /></label>
             {(["site", "project", "destination", "transport"] as const).map((field, index) => <label key={field}>
               {["Site", "Proyecto", "Destino", "Transporte"][index]}
@@ -199,17 +246,17 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
             <label>Prioridad<select value={draft.priority} onChange={event => setDraft({ ...draft, priority: event.target.value as Dispatch["priority"] })}>
               {priorities.map(option => <option key={option}>{option}</option>)}
             </select></label>
-            <label>Estado<select value={draft.status} onChange={event => setDraft({ ...draft, status: event.target.value as Dispatch["status"] })}>
-              {statuses.map(option => <option key={option}>{option}</option>)}
-            </select></label>
             <label>Transferencia<select value={draft.transfer ? "yes" : "no"} onChange={event => setDraft({ ...draft, transfer: event.target.value === "yes" })}>
               <option value="no">No</option><option value="yes">Sí</option>
+            </select></label>
+            <label>Observaciones<textarea maxLength={2000} value={draft.notes} onChange={event => setDraft({ ...draft, notes: event.target.value })} /></label></>}
+            <label>Estado<select value={draft.status} onChange={event => setDraft({ ...draft, status: event.target.value as Dispatch["status"] })}>
+              {statuses.map(option => <option key={option}>{option}</option>)}
             </select></label>
             <label>Guía de remisión<input type="file" accept="application/pdf,image/jpeg,image/png" required={draft.status === "Despachado" && !draft.guideName}
               onChange={event => setGuide(event.target.files?.[0] ?? null)} />
               <small>{draft.guideName ? `Adjunta: ${draft.guideName}` : "PDF, JPG o PNG. Máximo 3 MB."}</small>
             </label>
-            <label>Observaciones<textarea maxLength={2000} value={draft.notes} onChange={event => setDraft({ ...draft, notes: event.target.value })} /></label>
           </div>
           <div className="dispatch-actions"><button type="submit" className="dispatch-primary" disabled={busy}>Guardar despacho</button>
             <button type="button" disabled={busy} onClick={() => { setDraft(null); setGuide(null); setError(""); }}>Cancelar</button></div>
@@ -218,7 +265,12 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
           <table><thead><tr>{[...columns, "GR", "Acciones"].map(column => <th scope="col" key={column}>{column}</th>)}</tr></thead>
             <tbody>{visible.map(row => <tr key={row.id}>
               {[row.day, row.time, row.site, row.project, row.destination, row.quantity, row.priority, row.status, row.transport, row.transfer ? "Sí" : "No", row.notes].map(
-                (cell, index) => <td key={columns[index]}>{cell || "—"}</td>
+                (cell, index) => <td key={columns[index]}>{columns[index] === "Estado"
+                  ? canUpdateDispatch(role)
+                    ? <button type="button" className="dispatch-status" data-status={row.status} disabled={busy || !!draft}
+                      aria-label={`Cambiar estado de ${row.site}: ${row.status}`} onClick={() => edit(row, true)}>{cell} ▾</button>
+                    : <span className="dispatch-status" data-status={row.status}>{cell}</span>
+                  : cell || "—"}</td>
               )}
               <td>{row.guideName ? <a href={`${api}?guide=${row.id}`}>Descargar GR</a> : "—"}</td>
               <td><div className="dispatch-actions">

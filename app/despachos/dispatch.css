@@ -8,8 +8,30 @@
 .dispatch-summary > div, .dispatch-panel, .dispatch-editor, .dispatch-history { border: 1px solid var(--border); border-radius: .8rem; background: var(--card); color: var(--card-foreground); padding: 1rem; }
 .dispatch-summary strong { display: block; font-size: 1.8rem; }
 .dispatch-summary span, .dispatch-period { font-size: .88rem; }
+.dispatch-summary > button { text-align: left; }
+.dispatch-summary > button, .dispatch-summary > div { min-height: 5rem; box-shadow: 0 5px 18px #162e4a0c; }
+.dispatch-main .dispatch-summary > button { padding: 1rem; border-radius: .8rem; background: var(--card); border-inline-start: 4px solid var(--dispatch-status-color); }
+.dispatch-summary button[aria-pressed="true"] { outline: 2px solid var(--dispatch-status-color); outline-offset: 2px; }
+[data-status="Programado"] { --dispatch-status-color: #387dd6; }
+[data-status="Despachado"] { --dispatch-status-color: #149974; }
+[data-status="Stand by"] { --dispatch-status-color: #cb8918; }
+.dispatch-progress {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .85rem 1.15rem; margin-bottom: 1.25rem;
+  padding: 1rem; background: var(--card); border: 1px solid var(--border); border-radius: .8rem;
+}
+.dispatch-progress span { font-size: .88rem; }
+.dispatch-progress progress { flex: 1 1 12rem; accent-color: #149974; height: .9rem; }
+.dispatch-main .dispatch-status {
+  display: inline-block; border: 1px solid var(--dispatch-status-color); border-radius: 1rem;
+  padding: .26rem .55rem; background: color-mix(in srgb, var(--dispatch-status-color) 12%, var(--card));
+  color: var(--card-foreground); white-space: nowrap; font-weight: 650;
+}
 .dispatch-period, .dispatch-panel > p { margin: .55rem 0; }
 .dispatch-toolbar { align-items: end; }
+.dispatch-warehouse { margin-bottom: 1rem; }
+.dispatch-warehouse summary { cursor: pointer; font-weight: 700; }
+.dispatch-warehouse form { margin-top: .75rem; }
+.dispatch-warehouse p { font-size: .85rem; }
 .dispatch-main label { display: grid; gap: .25rem; font-size: .86rem; font-weight: 650; }
 .dispatch-main input, .dispatch-main select, .dispatch-main textarea, .dispatch-main button {
   max-width: 100%; border: 1px solid var(--border); border-radius: .45rem; padding: .45rem .55rem;

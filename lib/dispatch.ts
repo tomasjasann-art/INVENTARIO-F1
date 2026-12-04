@@ -26,8 +26,9 @@ export type Dispatch = z.infer<typeof dispatchSchema> & { guideName?: string | n
 export type DispatchHistory = { revision: number; changedAt: string; actor: string; data: Dispatch; guideName: string | null };
 export const guideLimit = 3 * 1024 * 1024;
 export function dispatchRole(role: string) {
-  return role === "SOLO_LECTURA" || canEditDispatch(role);
+  return role === "SOLO_LECTURA" || canUpdateDispatch(role);
 }
+export function canUpdateDispatch(role: string) { return role === "ALMACEN" || canEditDispatch(role); }
 export function canEditDispatch(role: string) {
   return role === "ADMINISTRADOR" || role === "LOGISTICA";
 }

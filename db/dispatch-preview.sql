@@ -27,5 +27,9 @@ create table if not exists f1_dispatch_preview.history (
 );
 alter table f1_dispatch_preview.dispatches enable row level security;
 alter table f1_dispatch_preview.history enable row level security;
+create table if not exists f1_dispatch_preview.warehouse_users (
+  user_id integer primary key references public.app_users(id) on delete cascade
+);
+alter table f1_dispatch_preview.warehouse_users enable row level security;
 revoke all on all tables in schema f1_dispatch_preview from public, anon, authenticated;
 commit;
