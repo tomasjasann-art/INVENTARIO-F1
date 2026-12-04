@@ -2,6 +2,7 @@
 import F1Header from "./F1Header";
 import {useState} from "react";
 import {ArrowUpRight,Search} from "lucide-react";
+import {dispatchRole} from "../lib/dispatch";
 
 const modules=[
  {name:"Control de Equipos Entel",description:"Inventario, movimientos y solicitudes de equipos.",href:"/?modulo=equipos",tag:"Equipos",art:"equipos"},
@@ -10,9 +11,11 @@ const modules=[
  {name:"Gestores documentales",description:"Gestión de PDF y extracción de tablas y texto.",href:"/?modulo=documentos",tag:"Documentos",art:"documentos"},
  {name:"Análisis de OC y OS",description:"Solicitudes, costos y rentabilidad por coordinador.",href:"/analisis-os",tag:"Análisis",art:"analisis"}
 ];
-export default function ModuleHome({name,role,signOut}:{name:string;role:string;signOut:string}){
+const dispatchModule={name:"Programación de Despachos",description:"Calendario de salidas, transporte por site y guías de remisión.",href:"/despachos",tag:"Despachos",art:"documentos"};
+export default function ModuleHome({name,role,signOut,showDispatch=false}:{name:string;role:string;signOut:string;showDispatch?:boolean}){
  const [search,setSearch]=useState("");
  const allowed=modules.filter(module=>role!=="COORDINADOR" || module.tag==="Equipos" || module.tag==="Análisis");
+ if(showDispatch && dispatchRole(role))allowed.splice(1,0,dispatchModule);
  const visible=allowed.filter(module=>(module.name+" "+module.description).toLocaleLowerCase("es").includes(search.toLocaleLowerCase("es")));
  return <div className="f1-portal">
   <F1Header title="F1 Services & Solutions" name={name} role={role} signOut={signOut} home/>

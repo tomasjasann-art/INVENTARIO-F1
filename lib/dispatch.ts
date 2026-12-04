@@ -1,0 +1,44 @@
+import { z } from "zod";
+
+export const priorities = ["Urgente", "Alta", "Media", "Baja"] as const;
+export const statuses = ["Programado", "Despachado", "Stand by"] as const;
+export const daySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(day => {
+  const date = new Date(day);
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === day;
+}, "Fecha inválida.");
+const text = z.string().trim().max(250);
+export const dispatchSchema = z.object({
+  id: z.string().uuid(),
+  revision: z.number().int().nonnegative(),
+  day: daySchema,
+  time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$|^$/),
+  site: text.min(1, "Indica el site."),
+  project: text,
+  destination: text,
+  quantity: z.number().int().positive().max(1000000),
+  priority: z.enum(priorities),
+  status: z.enum(statuses),
+  transport: text,
+  transfer: z.boolean(),
+  notes: z.string().trim().max(2000),
+});
+export type Dispatch = z.infer<typeof dispatchSchema> & { guideName?: string | null };
+export type DispatchHistory = { revision: number; changedAt: string; actor: string; data: Dispatch; guideName: string | null };
+export const guideLimit = 3 * 1024 * 1024;
+export function dispatchRole(role: string) {
+  return role === "SOLO_LECTURA" || canEditDispatch(role);
+}
+export function canEditDispatch(role: string) {
+  return role === "ADMINISTRADOR" || role === "LOGISTICA";
+}
+export function dispatchEnabled() {
+  return process.env.VERCEL_ENV !== "production";
+}
+export function periodFor(day: string, weekly: boolean) {
+  if (!weekly) return { from: day, to: day };
+  const monday = new Date(day + "T00:00:00Z");
+  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+  const sunday = new Date(monday);
+  sunday.setUTCDate(sunday.getUTCDate() + 6);
+  return { from: monday.toISOString().slice(0, 10), to: sunday.toISOString().slice(0, 10) };
+}

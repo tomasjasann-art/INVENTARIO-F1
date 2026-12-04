@@ -224,7 +224,7 @@ type ReturnBatch = {
   createdAt: string;
 };
 
-function newDraftRow(key = crypto.randomUUID()): DraftRow {
+function newDraftRow(key: string = crypto.randomUUID()): DraftRow {
   return {
     key,
     site: "",

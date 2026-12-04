@@ -11,7 +11,11 @@ function run(args) {
 const fallbackDatabaseUrl = process.env.POSTGRES_URL || process.env.SUPABASE_DB_URL;
 if (!process.env.DATABASE_URL && fallbackDatabaseUrl) process.env.DATABASE_URL = fallbackDatabaseUrl;
 
-if (process.env.DATABASE_URL?.trim()) {
+const dispatchPreview = process.env.VERCEL_ENV === "preview"
+  && process.env.VERCEL_GIT_COMMIT_REF === "validacion-programacion-despachos";
+if (dispatchPreview) {
+  console.log("Vista previa de despachos: el esquema aislado se configura por separado.");
+} else if (process.env.DATABASE_URL?.trim()) {
   console.log("DATABASE_URL detectada: aplicando migraciones PostgreSQL pendientes…");
   run(["db:migrate"]);
 } else {
