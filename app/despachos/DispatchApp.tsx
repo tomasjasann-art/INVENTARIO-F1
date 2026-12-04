@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CalendarDays, FileText, History, Pencil, Plus, Search, X } from "lucide-react";
 import F1Header from "../F1Header";
-import { canPostVoucher, canUpdateDispatch, emptyProvince, guideLimit, periodFor, provinceFields, requestFields, statuses, type Dispatch, type DispatchHistory } from "../../lib/dispatch";
+import { canPostVoucher, canUpdateDispatch, emptyProvince, guideLimit, periodFor, provinceFields, requestFields, statuses, transportKinds, usesTransportRuc, type Dispatch, type DispatchHistory } from "../../lib/dispatch";
 import "./dispatch.css";
 
 const api = "/api/dispatches";
@@ -12,7 +12,7 @@ const accept = "application/pdf,image/jpeg,image/png,image/webp";
 const timeFormat = new Intl.DateTimeFormat("es-PE", { dateStyle: "short", timeStyle: "short", timeZone: "America/Lima" });
 const dateFormat = new Intl.DateTimeFormat("es-PE", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
 const provinceColumns = Object.entries(provinceFields) as [keyof typeof provinceFields, string][];
-const textFields = ["coordinatorEntel", "coordinatorF1", "project", "contractor", "site", "siteAddress", "transportCompany"] as const;
+const textFields = ["coordinatorEntel", "coordinatorF1", "project", "site", "siteAddress"] as const;
 const routeOptions = ["Local", "Provincia", "Sin clasificar"] as const;
 type Mode = "request" | "status" | "voucher" | "details";
 type Coordinator = { organization: string; name: string };
@@ -29,6 +29,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
+function useCompanyLookup(ruc?: string) {
+  const [result, setResult] = useState<{ ruc: string; name?: string; error?: string }>();
+  useEffect(() => {
+    if (!ruc || !/^\d{11}$/.test(ruc)) return;
+    const controller = new AbortController();
+    request<{ name: string }>(`?ruc=${ruc}`, { signal: controller.signal }).then(({ name }) => {
+      if (!controller.signal.aborted) setResult({ ruc, name });
+    }).catch((problem: Error) => {
+      if (!controller.signal.aborted) setResult({ ruc, error: problem.message });
+    });
+    return () => controller.abort();
+  }, [ruc]);
+  return result?.ruc === ruc ? result : undefined;
+}
+
 export default function DispatchApp({ today, name, role, signOut, editable }: {
   today: string; name: string; role: string; signOut: string; editable: boolean;
 }) {
@@ -43,7 +58,6 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
   const [history, setHistory] = useState<{ site: string; entries: DispatchHistory[] } | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const [rucMessage, setRucMessage] = useState("");
   const [filter, setFilter] = useState("");
   const [routeFilter, setRouteFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -77,19 +91,8 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
     return () => controller.abort();
   }, [editable]);
 
-  const ruc = mode === "request" ? draft?.ruc : undefined;
-  useEffect(() => {
-    if (!ruc || !/^\d{11}$/.test(ruc)) return;
-    const controller = new AbortController();
-    request<{ name: string }>(`?ruc=${ruc}`, { signal: controller.signal }).then(result => {
-      if (controller.signal.aborted) return;
-      setDraft(value => value?.ruc === ruc ? { ...value, businessName: result.name } : value);
-      setRucMessage("");
-    }).catch((problem: Error) => {
-      if (!controller.signal.aborted) setRucMessage(problem.message);
-    });
-    return () => controller.abort();
-  }, [ruc]);
+  const contractorLookup = useCompanyLookup(mode === "request" ? draft?.ruc : undefined);
+  const transportLookup = useCompanyLookup(mode === "request" && usesTransportRuc(draft?.transportKind) ? draft?.transportRuc : undefined);
 
   function reload() {
     setLoading(true);
@@ -100,7 +103,6 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
     setDraft(nextMode === "status" && role === "ALMACEN" ? { ...row, status: "Despachado" } : row);
     setMode(nextMode);
     setAttachment(null);
-    setRucMessage("");
     setError("");
     setNotice("");
   }
@@ -143,7 +145,8 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
   const search = filter.trim().toLocaleLowerCase("es-PE");
   const visible = rows.filter(row => (!statusFilter || row.status === statusFilter) &&
     (!routeFilter || (row.route ?? "Sin clasificar") === routeFilter) &&
-    [row.site, row.project, row.ruc, row.contractor, row.businessName, row.coordinatorEntel, row.coordinatorF1, row.destination, row.provinceDetails?.department]
+    [row.site, row.project, row.ruc, row.contractor, row.businessName, row.transportRuc, row.transportCompany,
+      row.coordinatorEntel, row.coordinatorF1, row.destination, row.provinceDetails?.department]
       .some(value => value?.toLocaleLowerCase("es-PE").includes(search)));
   const issue = error && <p role="alert" className="dispatch-error">{error}</p>;
   const dispatchOriginal = draft && rows.find(row => row.id === draft.id);
@@ -193,7 +196,7 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
           <tbody>{visible.map(row => <tr key={row.id}>
             <td><button type="button" className="dispatch-site" onClick={() => open(row, "details")}>{row.site}</button><small>{row.siteAddress || row.destination}</small>
               {row.provinceDetails && <small>{row.provinceDetails.province}, {row.provinceDetails.department}</small>}</td>
-            <td><strong>{row.contractor || row.businessName || "—"}</strong>{row.ruc && <small>{row.ruc}</small>}</td>
+            <td><strong>{row.businessName || row.contractor || "—"}</strong>{row.ruc && <small>{row.ruc}</small>}</td>
             <td>{row.coordinatorEntel && <span><small>ENTEL</small> {row.coordinatorEntel}</span>}
               {row.coordinatorF1 && <span><small>F1</small> {row.coordinatorF1}</span>}
               {!row.coordinatorEntel && !row.coordinatorF1 && "—"}</td>
@@ -234,7 +237,7 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
         <ol>{history.entries.map(entry => <li key={entry.revision}>
           <strong>{timeFormat.format(new Date(entry.changedAt))} · {entry.actor}</strong>
           <dl>{[["Estado", entry.data.status], ["Fecha", entry.data.day], ["GR", entry.guideName], ["Voucher", entry.voucherName],
-            ["Proyecto", entry.data.project], ["Contrata", entry.data.contractor], ["Consignatarios", entry.data.consignees]].filter(([, value]) => value)
+            ["Proyecto", entry.data.project], ["Contrata", entry.data.businessName || entry.data.contractor], ["Consignatarios", entry.data.consignees]].filter(([, value]) => value)
             .map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         </li>)}</ol>
       </section>}
@@ -250,7 +253,8 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
           {issue}
           {mode === "details" && <dl className="dispatch-detail">
             {[...Object.entries(requestFields).filter(([field]) => field !== "day" && field !== "site").map(([field, label]) =>
-              [label, draft[field as keyof typeof requestFields]]), ["Razón social", draft.businessName], ["Estado", draft.status],
+              [label, draft[field as keyof typeof requestFields]]), ["Razón social de la contrata", draft.businessName || draft.contractor],
+              ["RUC del transportista", draft.transportRuc], ["Transportista o servicio", draft.transportCompany || draft.transport], ["Estado", draft.status],
               ["Tipo de despacho", draft.route], ["Observaciones", draft.notes],
               ...(draft.provinceDetails ? provinceColumns.map(([field, label]) => [label, draft.provinceDetails?.[field]]) : [])]
               .filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
@@ -262,26 +266,42 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
                 return <label key={field}>{requestFields[field]}
                   <input required={!draft.revision || ["site", "project"].includes(field)} maxLength={250}
                     list={organization ? `coordinators-${organization}` : undefined}
-                    value={draft[field] ?? (field === "transportCompany" ? draft.transport : "")}
+                    value={draft[field] ?? ""}
                     onChange={event => setDraft({ ...draft, [field]: event.target.value })} />
                   {organization && <datalist id={`coordinators-${organization}`}>{catalog.filter(item => item.organization === organization)
                     .map(item => <option value={item.name} key={item.name} />)}</datalist>}
                 </label>;
               })}
-              <label>RUC<input required={!draft.revision} inputMode="numeric" pattern="[0-9]{11}" maxLength={11} value={draft.ruc ?? ""}
-                onChange={event => {
-                  setRucMessage("");
-                  setDraft({ ...draft, ruc: event.target.value.replace(/\D/g, "") || undefined, businessName: undefined });
-                }} />
-                {rucMessage && <small role="status">{rucMessage}</small>}
+              <label>RUC de la contrata<input required={!draft.revision || !!dispatchOriginal?.ruc} inputMode="numeric" pattern="[0-9]{11}" maxLength={11} value={draft.ruc ?? ""}
+                onChange={event => setDraft({ ...draft, ruc: event.target.value.replace(/\D/g, "") || undefined, businessName: undefined })} />
+                {contractorLookup?.error && !draft.businessName && <small role="status">{contractorLookup.error}</small>}
               </label>
-              <label>Razón social<input readOnly value={draft.businessName ?? ""} placeholder="Se completa con el RUC" /></label>
+              <label>Razón social de la contrata<input readOnly value={contractorLookup?.name ?? draft.businessName ?? ""} placeholder="Se completa con el RUC" /></label>
               <label>Fecha de despacho<input required type="date" value={draft.day}
                 onChange={event => setDraft({ ...draft, day: event.target.value })} /></label>
               <label>Tipo de transporte<select required={!draft.revision} value={draft.transportKind ?? ""}
-                onChange={event => setDraft({ ...draft, transportKind: event.target.value as Dispatch["transportKind"] })}>
-                <option value="">Seleccionar</option><option>Bus</option><option>Carguero</option>
+                onChange={event => {
+                  const transportKind = (event.target.value || undefined) as Dispatch["transportKind"];
+                  const keepRuc = usesTransportRuc(transportKind) && usesTransportRuc(draft.transportKind);
+                  setDraft({ ...draft, transportKind, transport: "", transportRuc: keepRuc ? draft.transportRuc : undefined,
+                    transportCompany: keepRuc ? draft.transportCompany : undefined });
+                }}>
+                <option value="">Seleccionar</option>{transportKinds.map(kind => <option key={kind}>{kind}</option>)}
               </select></label>
+              {usesTransportRuc(draft.transportKind) && <>
+                <label>RUC del transportista<input required={!draft.revision || !!dispatchOriginal?.transportRuc || dispatchOriginal?.transportKind !== draft.transportKind}
+                  inputMode="numeric" pattern="[0-9]{11}" maxLength={11} value={draft.transportRuc ?? ""}
+                  onChange={event => setDraft({ ...draft, transportRuc: event.target.value.replace(/\D/g, "") || undefined, transportCompany: undefined, transport: "" })} />
+                  {transportLookup?.error && !draft.transportCompany && <small role="status">{transportLookup.error}</small>}
+                </label>
+                <label>Razón social del transportista<input readOnly value={transportLookup?.name ?? draft.transportCompany ?? draft.transport}
+                  placeholder="Se completa con el RUC" /></label>
+              </>}
+              {(draft.transportKind === "Motorizado" || draft.transportKind === "Aplicativo") &&
+                <label>{draft.transportKind === "Aplicativo" ? "Nombre del aplicativo" : "Nombre del motorizado o servicio"}
+                  <input required={draft.transportKind === "Aplicativo"} maxLength={250} value={draft.transportCompany ?? ""}
+                    onChange={event => setDraft({ ...draft, transportCompany: event.target.value })} />
+                </label>}
               <label>Tipo de despacho<select value={draft.route ?? ""} onChange={event => {
                 const route = event.target.value as Dispatch["route"];
                 setDraft({ ...draft, route, provinceDetails: route === "Provincia" ? draft.provinceDetails ?? emptyProvince : undefined });

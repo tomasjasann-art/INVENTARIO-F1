@@ -2,6 +2,8 @@ import { z } from "zod";
 
 export const priorities = ["Urgente", "Alta", "Media", "Baja"] as const;
 export const statuses = ["Programado", "Despachado", "Stand by"] as const;
+export const transportKinds = ["Bus", "Carguero", "Motorizado", "Aplicativo"] as const;
+export const usesTransportRuc = (kind?: string) => kind === "Bus" || kind === "Carguero";
 export const daySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(day => {
   const date = new Date(day);
   return Number.isFinite(+date) && date.toISOString().slice(0, 10) === day;
@@ -39,7 +41,8 @@ export const dispatchSchema = z.object({
   businessName: text.optional(),
   siteAddress: text.optional(),
   consignees: z.string().trim().max(1000).optional(),
-  transportKind: z.enum(["Bus", "Carguero"]).optional(),
+  transportKind: z.enum(transportKinds).optional(),
+  transportRuc: z.string().regex(/^\d{11}$/, "El RUC del transportista debe tener 11 dígitos.").optional(),
   transportCompany: text.optional(),
 }).superRefine((row, context) => {
   if (row.route === "Provincia" && !row.provinceDetails) {
@@ -50,8 +53,8 @@ export type Dispatch = z.infer<typeof dispatchSchema> & { guideName?: string | n
 export type DispatchHistory = { revision: number; changedAt: string; actor: string; data: Dispatch; guideName: string | null; voucherName?: string | null };
 export const requestFields = {
   coordinatorEntel: "Coordinador ENTEL", coordinatorF1: "Coordinador F1", project: "Proyecto",
-  contractor: "Contrata", ruc: "RUC", site: "Site", siteAddress: "Dirección del site", day: "Fecha de despacho",
-  consignees: "Consignatarios", transportKind: "Tipo de transporte", transportCompany: "Empresa de transporte",
+  ruc: "RUC de la contrata", site: "Site", siteAddress: "Dirección del site", day: "Fecha de despacho",
+  consignees: "Consignatarios", transportKind: "Tipo de transporte",
 } as const;
 export const guideLimit = 3 * 1024 * 1024;
 export function dispatchRole(role: string) {

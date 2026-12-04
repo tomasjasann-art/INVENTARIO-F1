@@ -4,7 +4,7 @@ import { getDb } from "../../../db";
 import { coordinators, suppliers } from "../../../db/schema";
 import { getAuthenticatedUser, getKardexAccess } from "../../auth";
 import { dispatchAccessRole } from "../../../lib/dispatch-server";
-import { canEditDispatch, canPostVoucher, canUpdateDispatch, daySchema, dispatchEnabled, dispatchRole, dispatchSchema, guideLimit, requestFields, statuses, type Dispatch } from "../../../lib/dispatch";
+import { canEditDispatch, canPostVoucher, canUpdateDispatch, daySchema, dispatchEnabled, dispatchRole, dispatchSchema, guideLimit, requestFields, statuses, usesTransportRuc, type Dispatch } from "../../../lib/dispatch";
 
 class DispatchError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -165,7 +165,11 @@ export async function POST(request: Request) {
       }
     }
     const attachment = mode === "voucher" || status === "Despachado" ? await readAttachment(form.get("attachment")) : null;
-    const matchedCompany = plan?.ruc ? await resolveCompany(plan.ruc) : null;
+    const transportRuc = usesTransportRuc(plan?.transportKind) ? plan?.transportRuc : undefined;
+    const [matchedCompany, matchedTransport] = await Promise.all([
+      plan?.ruc ? resolveCompany(plan.ruc) : null,
+      transportRuc ? resolveCompany(transportRuc) : null,
+    ]);
     return await db.transaction(async tx => {
       const [current] = await tx.execute<Stored>(sql`
         select data, revision, guide_name as "guideName", voucher_name as "voucherName", pickup_key as "pickupKey"
@@ -187,6 +191,21 @@ export async function POST(request: Request) {
           throw new DispatchError("RUC no encontrado en el padrón de proveedores.", 400);
         }
         plan.businessName = matchedCompany ?? current.data.businessName;
+      }
+      if (plan) {
+        if (current?.data.ruc && !plan.ruc) throw new DispatchError("Indica el RUC de la contrata.", 400);
+        plan.contractor = plan.ruc ? undefined : current?.data.contractor;
+        plan.transportRuc = transportRuc;
+        if (usesTransportRuc(plan.transportKind)) {
+          const sameTransport = current && current.data.transportRuc === transportRuc && current.data.transportKind === plan.transportKind;
+          if (!transportRuc && !sameTransport) throw new DispatchError("Indica el RUC del transportista.", 400);
+          if (transportRuc && !matchedTransport && (!sameTransport || !current.data.transportCompany)) {
+            throw new DispatchError("RUC del transportista no encontrado en el padrón de proveedores.", 400);
+          }
+          plan.transportCompany = matchedTransport ?? current?.data.transportCompany;
+        } else if (plan.transportKind === "Aplicativo" && !plan.transportCompany) {
+          throw new DispatchError("Indica el nombre del aplicativo.", 400);
+        }
       }
       const next = revision + 1;
       const entry = plan
