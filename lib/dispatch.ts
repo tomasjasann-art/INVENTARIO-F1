@@ -7,6 +7,15 @@ export const daySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(day => {
   return Number.isFinite(+date) && date.toISOString().slice(0, 10) === day;
 }, "Fecha inválida.");
 const text = z.string().trim().max(250);
+export const provinceFields = {
+  department: "Departamento", province: "Provincia", district: "Distrito", address: "Dirección de entrega",
+  agency: "Agencia de transporte", recipient: "Destinatario", phone: "Teléfono de contacto", tracking: "N.º de seguimiento",
+} as const;
+export const emptyProvince = { department: "", province: "", district: "", address: "", agency: "", recipient: "", phone: "", tracking: "" };
+const provinceSchema = z.object({
+  department: text.min(1, "Indica el departamento."), province: text.min(1, "Indica la provincia."),
+  district: text, address: text, agency: text, recipient: text, phone: text.max(40), tracking: text,
+});
 export const dispatchSchema = z.object({
   id: z.string().uuid(),
   revision: z.number().int().nonnegative(),
@@ -21,7 +30,13 @@ export const dispatchSchema = z.object({
   transport: text,
   transfer: z.boolean(),
   notes: z.string().trim().max(2000),
-});
+  route: z.enum(["Local", "Provincia"]).optional(),
+  provinceDetails: provinceSchema.optional(),
+}).superRefine((row, context) => {
+  if (row.route === "Provincia" && !row.provinceDetails) {
+    context.addIssue({ code: "custom", path: ["provinceDetails"], message: "Completa los datos del despacho a provincia." });
+  }
+}).transform(row => row.route === "Provincia" ? row : { ...row, provinceDetails: undefined });
 export type Dispatch = z.infer<typeof dispatchSchema> & { guideName?: string | null };
 export type DispatchHistory = { revision: number; changedAt: string; actor: string; data: Dispatch; guideName: string | null };
 export const guideLimit = 3 * 1024 * 1024;
