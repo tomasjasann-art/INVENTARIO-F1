@@ -31,5 +31,12 @@ create table if not exists f1_dispatch_preview.warehouse_users (
   user_id integer primary key references public.app_users(id) on delete cascade
 );
 alter table f1_dispatch_preview.warehouse_users enable row level security;
+alter table f1_dispatch_preview.warehouse_users add column if not exists role text not null default 'ALMACEN' check (role in ('ALMACEN', 'TRANSPORTE'));
+alter table f1_dispatch_preview.dispatches
+  add column if not exists voucher bytea,
+  add column if not exists voucher_name text,
+  add column if not exists voucher_type text,
+  add column if not exists pickup_key text;
+alter table f1_dispatch_preview.history add column if not exists voucher_name text;
 revoke all on all tables in schema f1_dispatch_preview from public, anon, authenticated;
 commit;

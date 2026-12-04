@@ -3,8 +3,8 @@ import { getDb } from "../db";
 
 export async function dispatchAccessRole(access: { id: number; role: string }) {
   if (access.role !== "SOLO_LECTURA") return access.role;
-  const [warehouse] = await getDb().execute(sql`
-    select user_id from f1_dispatch_preview.warehouse_users where user_id = ${access.id}
+  const [permission] = await getDb().execute<{ role: string }>(sql`
+    select role from f1_dispatch_preview.warehouse_users where user_id = ${access.id}
   `);
-  return warehouse ? "ALMACEN" : access.role;
+  return permission?.role ?? access.role;
 }

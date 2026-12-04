@@ -24,7 +24,7 @@ export const dispatchSchema = z.object({
   site: text.min(1, "Indica el site."),
   project: text,
   destination: text,
-  quantity: z.number().int().positive().max(1000000),
+  quantity: z.number().int().positive().max(1000000).optional(),
   priority: z.enum(priorities),
   status: z.enum(statuses),
   transport: text,
@@ -32,18 +32,33 @@ export const dispatchSchema = z.object({
   notes: z.string().trim().max(2000),
   route: z.enum(["Local", "Provincia"]).optional(),
   provinceDetails: provinceSchema.optional(),
+  coordinatorEntel: text.optional(),
+  coordinatorF1: text.optional(),
+  contractor: text.optional(),
+  ruc: z.string().regex(/^\d{11}$/).optional(),
+  businessName: text.optional(),
+  siteAddress: text.optional(),
+  consignees: z.string().trim().max(1000).optional(),
+  transportKind: z.enum(["Bus", "Carguero"]).optional(),
+  transportCompany: text.optional(),
 }).superRefine((row, context) => {
   if (row.route === "Provincia" && !row.provinceDetails) {
     context.addIssue({ code: "custom", path: ["provinceDetails"], message: "Completa los datos del despacho a provincia." });
   }
 }).transform(row => row.route === "Provincia" ? row : { ...row, provinceDetails: undefined });
-export type Dispatch = z.infer<typeof dispatchSchema> & { guideName?: string | null };
-export type DispatchHistory = { revision: number; changedAt: string; actor: string; data: Dispatch; guideName: string | null };
+export type Dispatch = z.infer<typeof dispatchSchema> & { guideName?: string | null; voucherName?: string | null; pickupKey?: string | null };
+export type DispatchHistory = { revision: number; changedAt: string; actor: string; data: Dispatch; guideName: string | null; voucherName?: string | null };
+export const requestFields = {
+  coordinatorEntel: "Coordinador ENTEL", coordinatorF1: "Coordinador F1", project: "Proyecto",
+  contractor: "Contrata", ruc: "RUC", site: "Site", siteAddress: "Dirección del site", day: "Fecha de despacho",
+  consignees: "Consignatarios", transportKind: "Tipo de transporte", transportCompany: "Empresa de transporte",
+} as const;
 export const guideLimit = 3 * 1024 * 1024;
 export function dispatchRole(role: string) {
   return role === "SOLO_LECTURA" || canUpdateDispatch(role);
 }
 export function canUpdateDispatch(role: string) { return role === "ALMACEN" || canEditDispatch(role); }
+export function canPostVoucher(role: string) { return role === "TRANSPORTE" || canUpdateDispatch(role); }
 export function canEditDispatch(role: string) {
   return role === "ADMINISTRADOR" || role === "LOGISTICA";
 }
