@@ -4,16 +4,15 @@ import { ZodError, z } from "zod";
 import { getDb } from "../../../db";
 import { coordinators, suppliers } from "../../../db/schema";
 import { getAuthenticatedUser, getKardexAccess } from "../../auth";
-import { dispatchAccessRole } from "../../../lib/dispatch-server";
+import { dispatchAccessRole, dispatchTables } from "../../../lib/dispatch-server";
 import { createSupabaseAdminClient } from "../../../lib/supabase-auth";
-import { canEditDispatch, canPostVoucher, canUpdateDispatch, daySchema, dispatchAttachmentTypes, dispatchBucket, dispatchEnabled, dispatchRole, dispatchSchema, guideLimit, requestFields, statuses, usesTransportRuc, type Dispatch } from "../../../lib/dispatch";
+import { canEditDispatch, canPostVoucher, canUpdateDispatch, daySchema, dispatchAttachmentTypes, dispatchBucket, dispatchRole, dispatchSchema, guideLimit, requestFields, statuses, usesTransportRuc, type Dispatch } from "../../../lib/dispatch";
 
 class DispatchError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
 async function authorize() {
-  if (!dispatchEnabled()) throw new DispatchError("Módulo no disponible.", 404);
   const user = await getAuthenticatedUser();
   if (!user) throw new DispatchError("Inicia sesión para continuar.", 401);
   const access = await getKardexAccess(user.email, user.userId, user.authProvider);
@@ -75,13 +74,13 @@ export async function GET(request: Request) {
     if (params.has("guide") || params.has("voucher") || params.has("history")) {
       const id = rowKey.shape.id.parse(params.get("guide") ?? params.get("voucher") ?? params.get("history"));
       if (role === "TRANSPORTE") {
-        const [eligible] = await db.execute(sql`select id from f1_dispatch_preview.dispatches where id = ${id} and ${provincialOnly}`);
+        const [eligible] = await db.execute(sql`select id from ${dispatchTables.dispatches} where id = ${id} and ${provincialOnly}`);
         if (!eligible) throw new DispatchError("Envío no disponible.", 404);
       }
       if (params.has("history")) {
         return json(await db.execute(sql`
           select revision, changed_at as "changedAt", actor, data, guide_name as "guideName", voucher_name as "voucherName"
-          from f1_dispatch_preview.history where dispatch_id = ${id} order by revision desc
+          from ${dispatchTables.history} where dispatch_id = ${id} order by revision desc
         `));
       }
       const isVoucher = params.has("voucher");
@@ -89,11 +88,11 @@ export async function GET(request: Request) {
       const columns = isVoucher ? sql`voucher as file, voucher_path as path, voucher_name as name, voucher_type as mime`
         : sql`guide as file, guide_path as path, guide_name as name, guide_type as mime`;
       const [attachment] = await db.execute<{ file: Buffer | null; path: string | null; name: string; mime: string }>(sql`
-        select ${columns} from f1_dispatch_preview.dispatches where id = ${id}
+        select ${columns} from ${dispatchTables.dispatches} where id = ${id}
         ${role === "TRANSPORTE" ? sql`and ${provincialOnly}` : sql.empty()}
       `);
       if (attachment?.path) {
-        const { data, error } = await createSupabaseAdminClient().storage.from(dispatchBucket).createSignedUrl(attachment.path, 60, { download: attachment.name });
+        const { data, error } = await createSupabaseAdminClient().storage.from(dispatchBucket()).createSignedUrl(attachment.path, 60, { download: attachment.name });
         if (!data || error) throw new DispatchError("No se pudo abrir el adjunto.", 503);
         return new Response(null, { status: 302, headers: { Location: data.signedUrl, "Cache-Control": "private, no-store" } });
       }
@@ -112,7 +111,7 @@ export async function GET(request: Request) {
     const result = await db.execute<Stored>(sql`
       select data, revision, guide_name as "guideName", voucher_name as "voucherName",
         ${canUpdateDispatch(role) ? sql`pickup_key` : sql`null`} as "pickupKey"
-      from f1_dispatch_preview.dispatches where day between ${from} and ${to}
+      from ${dispatchTables.dispatches} where day between ${from} and ${to}
       ${role === "TRANSPORTE" ? sql`and ${provincialOnly}` : sql.empty()}
       order by day, data->>'time', id
     `);
@@ -154,10 +153,10 @@ export async function POST(request: Request) {
       `);
       if (!account) throw new DispatchError("Indica una cuenta activa con rol Solo lectura.", 404);
       if (enabled) {
-        await db.execute(sql`insert into f1_dispatch_preview.warehouse_users (user_id, role) values (${account.id}, ${permission})
+        await db.execute(sql`insert into ${dispatchTables.warehouseUsers} (user_id, role) values (${account.id}, ${permission})
           on conflict (user_id) do update set role = excluded.role`);
       } else {
-        await db.execute(sql`delete from f1_dispatch_preview.warehouse_users where user_id = ${account.id} and role = ${permission}`);
+        await db.execute(sql`delete from ${dispatchTables.warehouseUsers} where user_id = ${account.id} and role = ${permission}`);
       }
       return json({ enabled });
     }
@@ -166,7 +165,7 @@ export async function POST(request: Request) {
       const ticket = rowKey.extend({ mode: uploadMode, mime: z.enum(dispatchAttachmentTypes), size: uploadReference.shape.size }).parse(await request.json());
       if (!(ticket.mode === "status" ? canUpdateDispatch(role) : canPostVoucher(role))) throw new DispatchError("Tu perfil no permite adjuntar este archivo.", 403);
       const [dispatch] = await db.execute<{ revision: number; data: Dispatch }>(sql`
-        select revision, data from f1_dispatch_preview.dispatches where id = ${ticket.id}
+        select revision, data from ${dispatchTables.dispatches} where id = ${ticket.id}
       `);
       if (!dispatch) throw new DispatchError("La solicitud no existe.", 404);
       if (dispatch.revision !== ticket.revision) throw new DispatchError("La solicitud cambió. Actualiza antes de guardar.", 409);
@@ -174,12 +173,12 @@ export async function POST(request: Request) {
         throw new DispatchError("El voucher corresponde a un despacho a provincia ya confirmado por Almacén.", 400);
       }
       const storage = createSupabaseAdminClient().storage;
-      const { data: config } = await storage.getBucket(dispatchBucket);
+      const { data: config } = await storage.getBucket(dispatchBucket());
       if (!config || config.public || config.file_size_limit !== guideLimit) {
         throw new DispatchError("El almacenamiento privado de despachos no está disponible.", 503);
       }
       const key = randomUUID();
-      const { data, error } = await storage.from(dispatchBucket).createSignedUploadUrl(`${uploadPrefix(account, ticket, ticket.mode)}/${key}`, { upsert: false });
+      const { data, error } = await storage.from(dispatchBucket()).createSignedUploadUrl(`${uploadPrefix(account, ticket, ticket.mode)}/${key}`, { upsert: false });
       if (!data || error) throw new DispatchError("No se pudo preparar la carga. Intenta nuevamente.", 503);
       return json({ key, signedUrl: data.signedUrl });
     }
@@ -208,7 +207,7 @@ export async function POST(request: Request) {
       if (form.has("uploadedAttachment")) {
         const uploaded = uploadReference.parse(JSON.parse(String(form.get("uploadedAttachment"))));
         const path = `${uploadPrefix(account, { id, revision }, mode)}/${uploaded.key}`;
-        const { data, error } = await createSupabaseAdminClient().storage.from(dispatchBucket).download(path);
+        const { data, error } = await createSupabaseAdminClient().storage.from(dispatchBucket()).download(path);
         if (error || !data || data.size !== uploaded.size) throw new DispatchError("La carga no pudo verificarse. Intenta nuevamente.", 400);
         const verified = await inspectAttachment(data, uploaded.name);
         if (verified.mime !== data.type && ![verified.mime, data.type].every(type => type === "image/heic" || type === "image/heif")) {
@@ -231,7 +230,7 @@ export async function POST(request: Request) {
     return await db.transaction(async tx => {
       const [current] = await tx.execute<Stored>(sql`
         select data, revision, guide_name as "guideName", voucher_name as "voucherName", pickup_key as "pickupKey"
-        from f1_dispatch_preview.dispatches where id = ${id} for update
+        from ${dispatchTables.dispatches} where id = ${id} for update
       `);
       if (!current && mode !== "request") throw new DispatchError("La solicitud no existe.", 404);
       if ((current?.revision ?? 0) !== revision) throw new DispatchError("La solicitud cambió. Actualiza antes de guardar.", 409);
@@ -277,7 +276,7 @@ export async function POST(request: Request) {
       const data = JSON.stringify({ ...entry, revision: next });
       if (current) {
         await tx.execute(sql`
-          update f1_dispatch_preview.dispatches set day = ${entry.day}, revision = ${next}, data = ${data}::jsonb,
+          update ${dispatchTables.dispatches} set day = ${entry.day}, revision = ${next}, data = ${data}::jsonb,
           guide = case when ${!!guide} then ${guide?.bytes ?? null}::bytea else guide end,
           guide_path = case when ${!!guide} then ${guide?.path ?? null}::text else guide_path end,
           guide_name = ${guideName}, guide_type = coalesce(${guide?.mime ?? null}, guide_type),
@@ -287,13 +286,13 @@ export async function POST(request: Request) {
         `);
       } else {
         const inserted = await tx.execute(sql`
-          insert into f1_dispatch_preview.dispatches (id, day, revision, data)
+          insert into ${dispatchTables.dispatches} (id, day, revision, data)
           values (${id}, ${entry.day}, ${next}, ${data}::jsonb) on conflict (id) do nothing returning id
         `);
         if (!inserted.length) throw new DispatchError("La solicitud ya se guardó. Actualiza antes de continuar.", 409);
       }
       await tx.execute(sql`
-        insert into f1_dispatch_preview.history (dispatch_id, revision, actor, data, guide_name, voucher_name)
+        insert into ${dispatchTables.history} (dispatch_id, revision, actor, data, guide_name, voucher_name)
         values (${id}, ${next}, ${actor}, ${data}::jsonb, ${guideName}, ${voucherName})
       `);
       return json({ ...entry, revision: next, guideName, voucherName });

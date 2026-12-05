@@ -9,7 +9,6 @@ import {
   signOutPath,
 } from "./auth";
 import { isClerkConfigured, missingDeploymentConfig } from "./deployment-config";
-import { dispatchEnabled } from "../lib/dispatch";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +43,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<Rec
   const adminSetup=access.role==="ADMINISTRADOR" && (params.administrar==="tecnicos" || params.administrar==="conductores");
   if(moduleName==="configuracion" && access.role!=="ADMINISTRADOR")redirect("/");
   if (!["equipos","vehiculos","activos","documentos","configuracion"].includes(moduleName) && !adminSetup) {
-    return <ModuleHome name={access.displayName || user.displayName} role={access.role} signOut={signOutPath()} showDispatch={dispatchEnabled()} />;
+    return <ModuleHome name={access.displayName || user.displayName} role={access.role} signOut={signOutPath()} />;
   }
 
   return (

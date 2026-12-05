@@ -4,22 +4,22 @@ import { createSupabaseAdminClient } from "../lib/supabase-auth.ts";
 
 export async function prepareDispatchStorage() {
   const { storage } = createSupabaseAdminClient();
-  let { data: config } = await storage.getBucket(dispatchBucket);
+  let { data: config } = await storage.getBucket(dispatchBucket());
   const created = !config;
   if (created) {
-    await storage.createBucket(dispatchBucket, {
+    await storage.createBucket(dispatchBucket(), {
       public: false,
       allowedMimeTypes: [...dispatchAttachmentTypes],
       fileSizeLimit: guideLimit,
     });
-    ({ data: config } = await storage.getBucket(dispatchBucket));
+    ({ data: config } = await storage.getBucket(dispatchBucket()));
   }
   if (!config || config.public || config.file_size_limit !== guideLimit) {
     throw new Error("No se pudo verificar el almacenamiento privado de 25 MB de Despachos.");
   }
   if (!created) return;
 
-  const bucket = storage.from(dispatchBucket);
+  const bucket = storage.from(dispatchBucket());
   const path = `verification/${randomUUID()}`;
   const pdf = Buffer.alloc(guideLimit, 0x20);
   pdf.write("%PDF-1.4\n");

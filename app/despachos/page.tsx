@@ -1,12 +1,11 @@
-import { notFound, redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 import { getAuthenticatedUser, getKardexAccess, signInPath, signOutPath } from "../auth";
-import { canEditDispatch, dispatchEnabled, dispatchRole } from "../../lib/dispatch";
+import { canEditDispatch, dispatchRole } from "../../lib/dispatch";
 import DispatchApp from "./DispatchApp";
 import { dispatchAccessRole } from "../../lib/dispatch-server";
 
 export const dynamic = "force-dynamic";
 export default async function DispatchPage() {
-  if (!dispatchEnabled()) notFound();
   const user = await getAuthenticatedUser();
   if (!user) redirect(signInPath("/despachos"));
   const access = await getKardexAccess(user.email, user.userId, user.authProvider);

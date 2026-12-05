@@ -15,13 +15,16 @@ const dispatchPreview = process.env.VERCEL_ENV === "preview"
   && process.env.VERCEL_GIT_COMMIT_REF === "validacion-programacion-despachos";
 if (dispatchPreview) {
   console.log("Vista previa de despachos: el esquema aislado se configura por separado.");
-  const { prepareDispatchStorage } = await import("./dispatch-preview-storage.mjs");
-  await prepareDispatchStorage();
 } else if (process.env.DATABASE_URL?.trim()) {
   console.log("DATABASE_URL detectada: aplicando migraciones PostgreSQL pendientes…");
   run(["db:migrate"]);
 } else {
   console.log("DATABASE_URL no configurada: se omite la migración y se genera la pantalla de configuración.");
+}
+
+if (dispatchPreview || process.env.VERCEL_ENV === "production") {
+  const { prepareDispatchStorage } = await import("./dispatch-preview-storage.mjs");
+  await prepareDispatchStorage();
 }
 
 run(["exec", "next", "build"]);

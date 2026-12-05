@@ -12,10 +12,10 @@ const modules=[
  {name:"Análisis de OC y OS",description:"Solicitudes, costos y rentabilidad por coordinador.",href:"/analisis-os",tag:"Análisis",art:"analisis"}
 ];
 const dispatchModule={name:"Programación de Despachos",description:"Calendario de salidas, transporte por site y guías de remisión.",href:"/despachos",tag:"Despachos",art:"documentos"};
-export default function ModuleHome({name,role,signOut,showDispatch=false}:{name:string;role:string;signOut:string;showDispatch?:boolean}){
+export default function ModuleHome({name,role,signOut}:{name:string;role:string;signOut:string}){
  const [search,setSearch]=useState("");
  const allowed=modules.filter(module=>role!=="COORDINADOR" || module.tag==="Equipos" || module.tag==="Análisis");
- if(showDispatch && dispatchRole(role))allowed.splice(1,0,dispatchModule);
+ if(dispatchRole(role))allowed.splice(1,0,dispatchModule);
  const visible=allowed.filter(module=>(module.name+" "+module.description).toLocaleLowerCase("es").includes(search.toLocaleLowerCase("es")));
  return <div className="f1-portal">
   <F1Header title="F1 Services & Solutions" name={name} role={role} signOut={signOut} home/>

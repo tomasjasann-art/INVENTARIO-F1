@@ -67,7 +67,8 @@ export const requestFields = {
   consignees: "Consignatarios", transportKind: "Tipo de transporte",
 } as const;
 export const guideLimit = 25 * 1024 * 1024;
-export const dispatchBucket = "f1-despachos-preview";
+export function dispatchIsProduction() { return process.env.VERCEL_ENV === "production"; }
+export function dispatchBucket() { return dispatchIsProduction() ? "f1-despachos" : "f1-despachos-preview"; }
 export const dispatchAttachmentTypes = ["application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"] as const;
 export function dispatchRole(role: string) {
   return role === "SOLO_LECTURA" || canUpdateDispatch(role);
@@ -76,9 +77,6 @@ export function canUpdateDispatch(role: string) { return role === "ALMACEN" || c
 export function canPostVoucher(role: string) { return role === "TRANSPORTE" || canUpdateDispatch(role); }
 export function canEditDispatch(role: string) {
   return role === "ADMINISTRADOR" || role === "LOGISTICA";
-}
-export function dispatchEnabled() {
-  return process.env.VERCEL_ENV !== "production";
 }
 export function periodFor(day: string, weekly: boolean) {
   if (!weekly) return { from: day, to: day };
