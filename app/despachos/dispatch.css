@@ -124,6 +124,13 @@
 .dispatch-editor .dispatch-inputs > *, .dispatch-editor .dispatch-inputs :is(input, select, textarea) { min-width: 0; }
 .dispatch-editor .dispatch-inputs :is(input, select, textarea) { box-sizing: border-box; width: 100%; }
 .dispatch-editor .dispatch-dialog-stack { grid-template-columns: minmax(0, 1fr); gap: 1rem; margin: 1rem 0 0; }
+.dispatch-attachment-title { margin-bottom: .3rem; font-size: .85rem; font-weight: 650; }
+.dispatch-attachment-options { display: grid; grid-template-columns: minmax(0, 1fr); gap: .55rem; }
+.dispatch-main .dispatch-camera-picker { display: none; }
+@media (pointer: coarse) {
+  .dispatch-main .dispatch-camera-picker { display: flex; }
+  .dispatch-attachment-options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
+}
 .dispatch-file-picker {
   position: relative; display: flex; align-items: center; width: 100%; min-height: 2.8rem; padding: .5rem .75rem;
   border: 1px dashed color-mix(in srgb, var(--dispatch-f1-orange) 72%, var(--border)); border-radius: .48rem;

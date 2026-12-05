@@ -111,11 +111,14 @@ async function readAttachment(value: FormDataEntryValue | null) {
   if (value.size > guideLimit) throw new DispatchError("El archivo supera los 3 MB.", 413);
   const bytes = Buffer.from(await value.arrayBuffer());
   const signature = bytes.subarray(0, 12).toString("hex");
+  const brand = bytes.subarray(4, 8).toString("ascii") === "ftyp" ? bytes.subarray(8, 12).toString("ascii") : "";
   const mime = signature.startsWith("255044462d") ? "application/pdf"
     : signature.startsWith("ffd8ff") ? "image/jpeg"
     : signature.startsWith("89504e470d0a1a0a") ? "image/png"
-    : signature.startsWith("52494646") && signature.endsWith("57454250") ? "image/webp" : "";
-  if (!mime) throw new DispatchError("Selecciona una foto o archivo PDF, JPG, PNG o WEBP válido.", 400);
+    : signature.startsWith("52494646") && signature.endsWith("57454250") ? "image/webp"
+    : ["heic", "heix", "hevc", "hevx"].includes(brand) ? "image/heic"
+    : ["mif1", "msf1", "heif"].includes(brand) ? "image/heif" : "";
+  if (!mime) throw new DispatchError("Selecciona una foto JPG, PNG, WEBP, HEIC o HEIF, o un archivo PDF.", 400);
   const name = Array.from(value.name).filter(char => char >= " " && char !== String.fromCharCode(127))
     .slice(0, 180).join("").trim() || "Adjunto";
   return { bytes, name, mime };

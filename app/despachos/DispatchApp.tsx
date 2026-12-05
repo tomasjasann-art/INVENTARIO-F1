@@ -2,14 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarDays, CheckCircle2, Clock3, FileText, FilterX, History, Pencil, Plus, Search, Upload, X } from "lucide-react";
+import { CalendarDays, Camera, CheckCircle2, Clock3, FileText, FilterX, History, Pencil, Plus, Search, Upload, X } from "lucide-react";
 import F1Header from "../F1Header";
 import DispatchOverview from "./DispatchOverview";
 import { canPostVoucher, canUpdateDispatch, departmentFor, emptyProvince, guideLimit, periodFor, provinceFields, requestFields, shippingDepartments, statuses, transportKinds, usesTransportRuc, type Dispatch, type DispatchHistory } from "../../lib/dispatch";
 import "./dispatch.css";
 
 const api = "/api/dispatches";
-const accept = "application/pdf,image/jpeg,image/png,image/webp";
+const accept = "application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif";
 const timeFormat = new Intl.DateTimeFormat("es-PE", { dateStyle: "short", timeStyle: "short", timeZone: "America/Lima" });
 const dateFormat = new Intl.DateTimeFormat("es-PE", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
 const provinceColumns = Object.entries(provinceFields) as [keyof typeof provinceFields, string][];
@@ -23,14 +23,27 @@ function AttachmentField({ label, savedName, selected, required, disabled, onCha
   disabled: boolean; onChange: (file: File | null) => void;
 }) {
   return <div className="dispatch-attachment">
-    <label>
-      <span>{label}</span>
-      <span className="dispatch-file-picker">
-        <input type="file" accept={accept} required={required} disabled={disabled}
-          aria-label={label} aria-describedby="dispatch-attachment-help" onChange={event => onChange(event.target.files?.[0] ?? null)} />
-        <span aria-hidden="true"><Upload size={17} /> {savedName || selected ? "Cambiar archivo" : "Seleccionar archivo"}</span>
-      </span>
-    </label>
+    <div className="dispatch-attachment-title">{label}</div>
+    <div className="dispatch-attachment-options">
+      <label className="dispatch-file-picker dispatch-camera-picker">
+        <input type="file" accept="image/*" capture="environment" disabled={disabled}
+          aria-label={`Tomar foto de ${label}`} aria-describedby="dispatch-attachment-help" onChange={event => {
+            const file = event.target.files?.[0];
+            if (file) onChange(file);
+            event.target.value = "";
+          }} />
+        <span aria-hidden="true"><Camera size={17} /> Tomar foto</span>
+      </label>
+      <label className="dispatch-file-picker">
+        <input type="file" accept={accept} disabled={disabled}
+          aria-label={`Elegir ${label} de la galería o archivos`} aria-describedby="dispatch-attachment-help" onChange={event => {
+            const file = event.target.files?.[0];
+            if (file) onChange(file);
+            event.target.value = "";
+          }} />
+        <span aria-hidden="true"><Upload size={17} /> Galería o archivo</span>
+      </label>
+    </div>
     {selected ? <p className="dispatch-attachment-name" role="status">Seleccionado: {selected.name}</p>
       : savedName && <p className="dispatch-attachment-name">Adjunto actual: {savedName}</p>}
     <small id="dispatch-attachment-help">Foto o PDF · Máximo 3 MB{required ? " · Obligatorio" : ""}</small>
@@ -139,6 +152,8 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
     setBusy(true);
     setError("");
     try {
+      if (!attachment && mode === "status" && needsGuide) throw new Error("Adjunta la guía de remisión para confirmar el despacho.");
+      if (!attachment && mode === "voucher" && !draft.voucherName) throw new Error("Adjunta el voucher de envío.");
       if (attachment && attachment.size > guideLimit) throw new Error("El archivo supera los 3 MB.");
       const body = new FormData();
       body.set("mode", mode);
