@@ -38,5 +38,16 @@ alter table f1_dispatch_preview.dispatches
   add column if not exists voucher_type text,
   add column if not exists pickup_key text;
 alter table f1_dispatch_preview.history add column if not exists voucher_name text;
+alter table f1_dispatch_preview.dispatches
+  add column if not exists guide_path text,
+  add column if not exists voucher_path text,
+  drop constraint if exists dispatch_guide_required,
+  drop constraint if exists dispatch_guide_metadata;
+alter table f1_dispatch_preview.dispatches
+  add constraint dispatch_guide_required check (data->>'status' <> 'Despachado' or guide is not null or guide_path is not null),
+  add constraint dispatch_guide_metadata check (
+    (num_nonnulls(guide, guide_path) = 0 and guide_name is null and guide_type is null) or
+    (num_nonnulls(guide, guide_path) = 1 and guide_name is not null and guide_type is not null)
+  );
 revoke all on all tables in schema f1_dispatch_preview from public, anon, authenticated;
 commit;

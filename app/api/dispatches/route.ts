@@ -1,10 +1,12 @@
+import { createHash, randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { ZodError, z } from "zod";
 import { getDb } from "../../../db";
 import { coordinators, suppliers } from "../../../db/schema";
 import { getAuthenticatedUser, getKardexAccess } from "../../auth";
 import { dispatchAccessRole } from "../../../lib/dispatch-server";
-import { canEditDispatch, canPostVoucher, canUpdateDispatch, daySchema, dispatchEnabled, dispatchRole, dispatchSchema, guideLimit, requestFields, statuses, usesTransportRuc, type Dispatch } from "../../../lib/dispatch";
+import { createSupabaseAdminClient } from "../../../lib/supabase-auth";
+import { canEditDispatch, canPostVoucher, canUpdateDispatch, daySchema, dispatchAttachmentTypes, dispatchBucket, dispatchEnabled, dispatchRole, dispatchSchema, guideLimit, requestFields, statuses, usesTransportRuc, type Dispatch } from "../../../lib/dispatch";
 
 class DispatchError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -18,7 +20,8 @@ async function authorize() {
   if (!access?.active || access.mustChangePassword || !dispatchRole(access.role)) {
     throw new DispatchError("Tu perfil no permite esta operación.", 403);
   }
-  return { role: await dispatchAccessRole(access), actor: access.displayName || user.displayName || user.email };
+  const account = createHash("sha256").update(`${user.authProvider}:${user.userId}`).digest("hex");
+  return { role: await dispatchAccessRole(access), actor: access.displayName || user.displayName || user.email, account };
 }
 
 function failure(error: unknown) {
@@ -46,6 +49,11 @@ const provincialOnly = sql`data->>'route' = 'Provincia' and data->>'status' = 'D
 const rowKey = z.object({ id: z.string().uuid(), revision: z.number().int().nonnegative() });
 const statusChange = rowKey.extend({ status: z.enum(statuses) });
 const voucherChange = rowKey.extend({ pickupKey: z.string().trim().min(1, "Ingresa la clave de recojo.").max(100) });
+const inlineLimit = 3 * 1024 * 1024;
+const uploadMode = z.enum(["status", "voucher"]);
+const uploadReference = z.object({ key: z.string().uuid(), name: z.string().min(1).max(240), size: z.number().int().positive().max(guideLimit) });
+const uploadPrefix = (account: string, row: z.infer<typeof rowKey>, mode: z.infer<typeof uploadMode>) =>
+  `${account}/${row.id}/${row.revision}/${mode}`;
 type Stored = { data: Dispatch; revision: number; guideName: string | null; voucherName: string | null; pickupKey: string | null };
 
 export async function GET(request: Request) {
@@ -78,11 +86,17 @@ export async function GET(request: Request) {
       }
       const isVoucher = params.has("voucher");
       if (isVoucher && !canPostVoucher(role)) throw new DispatchError("Tu perfil no puede acceder al voucher.", 403);
-      const columns = isVoucher ? sql`voucher as file, voucher_name as name, voucher_type as mime` : sql`guide as file, guide_name as name, guide_type as mime`;
-      const [attachment] = await db.execute<{ file: Buffer | null; name: string; mime: string }>(sql`
+      const columns = isVoucher ? sql`voucher as file, voucher_path as path, voucher_name as name, voucher_type as mime`
+        : sql`guide as file, guide_path as path, guide_name as name, guide_type as mime`;
+      const [attachment] = await db.execute<{ file: Buffer | null; path: string | null; name: string; mime: string }>(sql`
         select ${columns} from f1_dispatch_preview.dispatches where id = ${id}
         ${role === "TRANSPORTE" ? sql`and ${provincialOnly}` : sql.empty()}
       `);
+      if (attachment?.path) {
+        const { data, error } = await createSupabaseAdminClient().storage.from(dispatchBucket).createSignedUrl(attachment.path, 60, { download: attachment.name });
+        if (!data || error) throw new DispatchError("No se pudo abrir el adjunto.", 503);
+        return new Response(null, { status: 302, headers: { Location: data.signedUrl, "Cache-Control": "private, no-store" } });
+      }
       if (!attachment?.file) throw new DispatchError("Archivo no encontrado.", 404);
       return new Response(new Uint8Array(attachment.file), { headers: {
         "Content-Type": attachment.mime, "X-Content-Type-Options": "nosniff",
@@ -106,10 +120,9 @@ export async function GET(request: Request) {
   } catch (error) { return failure(error); }
 }
 
-async function readAttachment(value: FormDataEntryValue | null) {
-  if (!(value instanceof File) || value.size === 0) return null;
-  if (value.size > guideLimit) throw new DispatchError("El archivo supera los 3 MB.", 413);
-  const bytes = Buffer.from(await value.arrayBuffer());
+async function inspectAttachment(value: Blob, filename: string) {
+  if (!value.size || value.size > guideLimit) throw new DispatchError("Adjunta un archivo válido de hasta 25 MB.", 413);
+  const bytes = Buffer.from(await value.slice(0, 12).arrayBuffer());
   const signature = bytes.subarray(0, 12).toString("hex");
   const brand = bytes.subarray(4, 8).toString("ascii") === "ftyp" ? bytes.subarray(8, 12).toString("ascii") : "";
   const mime = signature.startsWith("255044462d") ? "application/pdf"
@@ -119,17 +132,18 @@ async function readAttachment(value: FormDataEntryValue | null) {
     : ["heic", "heix", "hevc", "hevx"].includes(brand) ? "image/heic"
     : ["mif1", "msf1", "heif"].includes(brand) ? "image/heif" : "";
   if (!mime) throw new DispatchError("Selecciona una foto JPG, PNG, WEBP, HEIC o HEIF, o un archivo PDF.", 400);
-  const name = Array.from(value.name).filter(char => char >= " " && char !== String.fromCharCode(127))
+  const name = Array.from(filename).filter(char => char >= " " && char !== String.fromCharCode(127))
     .slice(0, 180).join("").trim() || "Adjunto";
-  return { bytes, name, mime };
+  return { name, mime };
 }
 
 export async function POST(request: Request) {
   try {
     if (request.headers.get("origin") !== new URL(request.url).origin) throw new DispatchError("Origen no permitido.", 403);
-    const { actor, role } = await authorize();
+    const { actor, role, account } = await authorize();
     const db = getDb();
-    if (new URL(request.url).searchParams.has("warehouse")) {
+    const params = new URL(request.url).searchParams;
+    if (params.has("warehouse")) {
       if (role !== "ADMINISTRADOR") throw new DispatchError("Solo un administrador puede gestionar estos accesos.", 403);
       const { username, enabled, permission } = z.object({
         username: z.string().trim().toLowerCase().min(1).max(100), enabled: z.boolean(), permission: z.enum(["ALMACEN", "TRANSPORTE"]).default("ALMACEN"),
@@ -148,7 +162,29 @@ export async function POST(request: Request) {
       return json({ enabled });
     }
 
-    if (Number(request.headers.get("content-length")) > guideLimit + 524288) throw new DispatchError("Carga demasiado grande.", 413);
+    if (params.has("upload")) {
+      const ticket = rowKey.extend({ mode: uploadMode, mime: z.enum(dispatchAttachmentTypes), size: uploadReference.shape.size }).parse(await request.json());
+      if (!(ticket.mode === "status" ? canUpdateDispatch(role) : canPostVoucher(role))) throw new DispatchError("Tu perfil no permite adjuntar este archivo.", 403);
+      const [dispatch] = await db.execute<{ revision: number; data: Dispatch }>(sql`
+        select revision, data from f1_dispatch_preview.dispatches where id = ${ticket.id}
+      `);
+      if (!dispatch) throw new DispatchError("La solicitud no existe.", 404);
+      if (dispatch.revision !== ticket.revision) throw new DispatchError("La solicitud cambió. Actualiza antes de guardar.", 409);
+      if (ticket.mode === "voucher" && (dispatch.data.route !== "Provincia" || dispatch.data.status !== "Despachado")) {
+        throw new DispatchError("El voucher corresponde a un despacho a provincia ya confirmado por Almacén.", 400);
+      }
+      const storage = createSupabaseAdminClient().storage;
+      const { data: config } = await storage.getBucket(dispatchBucket);
+      if (!config || config.public || config.file_size_limit !== guideLimit) {
+        throw new DispatchError("El almacenamiento privado de despachos no está disponible.", 503);
+      }
+      const key = randomUUID();
+      const { data, error } = await storage.from(dispatchBucket).createSignedUploadUrl(`${uploadPrefix(account, ticket, ticket.mode)}/${key}`, { upsert: false });
+      if (!data || error) throw new DispatchError("No se pudo preparar la carga. Intenta nuevamente.", 503);
+      return json({ key, signedUrl: data.signedUrl });
+    }
+
+    if (Number(request.headers.get("content-length")) > inlineLimit + 524288) throw new DispatchError("Actualiza el módulo para adjuntar archivos grandes.", 413);
     const form = await request.formData();
     const mode = z.enum(["request", "status", "voucher"]).parse(form.get("mode"));
     if (!(mode === "request" ? canEditDispatch(role) : mode === "status" ? canUpdateDispatch(role) : canPostVoucher(role))) {
@@ -167,7 +203,26 @@ export async function POST(request: Request) {
         if (!plan[field as keyof typeof requestFields]) throw new DispatchError(`Completa el campo ${label}.`, 400);
       }
     }
-    const attachment = mode === "voucher" || status === "Despachado" ? await readAttachment(form.get("attachment")) : null;
+    let attachment: { name: string; mime: string; path: string | null; bytes: Buffer | null } | null = null;
+    if (mode === "voucher" || (mode === "status" && status === "Despachado")) {
+      if (form.has("uploadedAttachment")) {
+        const uploaded = uploadReference.parse(JSON.parse(String(form.get("uploadedAttachment"))));
+        const path = `${uploadPrefix(account, { id, revision }, mode)}/${uploaded.key}`;
+        const { data, error } = await createSupabaseAdminClient().storage.from(dispatchBucket).download(path);
+        if (error || !data || data.size !== uploaded.size) throw new DispatchError("La carga no pudo verificarse. Intenta nuevamente.", 400);
+        const verified = await inspectAttachment(data, uploaded.name);
+        if (verified.mime !== data.type && ![verified.mime, data.type].every(type => type === "image/heic" || type === "image/heif")) {
+          throw new DispatchError("El tipo del archivo no coincide con su contenido.", 400);
+        }
+        attachment = { ...verified, path, bytes: null };
+      } else {
+        const file = form.get("attachment");
+        if (file instanceof File && file.size) {
+          if (file.size > inlineLimit) throw new DispatchError("Actualiza el módulo para adjuntar archivos grandes.", 413);
+          attachment = { ...await inspectAttachment(file, file.name), path: null, bytes: Buffer.from(await file.arrayBuffer()) };
+        }
+      }
+    }
     const transportRuc = usesTransportRuc(plan?.transportKind) ? plan?.transportRuc : undefined;
     const [matchedCompany, matchedTransport] = await Promise.all([
       plan?.ruc ? resolveCompany(plan.ruc) : null,
@@ -223,8 +278,11 @@ export async function POST(request: Request) {
       if (current) {
         await tx.execute(sql`
           update f1_dispatch_preview.dispatches set day = ${entry.day}, revision = ${next}, data = ${data}::jsonb,
-          guide = coalesce(${guide?.bytes ?? null}::bytea, guide), guide_name = ${guideName}, guide_type = coalesce(${guide?.mime ?? null}, guide_type),
-          voucher = coalesce(${voucher?.bytes ?? null}::bytea, voucher), voucher_name = ${voucherName},
+          guide = case when ${!!guide} then ${guide?.bytes ?? null}::bytea else guide end,
+          guide_path = case when ${!!guide} then ${guide?.path ?? null}::text else guide_path end,
+          guide_name = ${guideName}, guide_type = coalesce(${guide?.mime ?? null}, guide_type),
+          voucher = case when ${!!voucher} then ${voucher?.bytes ?? null}::bytea else voucher end,
+          voucher_path = case when ${!!voucher} then ${voucher?.path ?? null}::text else voucher_path end, voucher_name = ${voucherName},
           voucher_type = coalesce(${voucher?.mime ?? null}, voucher_type), pickup_key = coalesce(${newKey}, pickup_key) where id = ${id}
         `);
       } else {

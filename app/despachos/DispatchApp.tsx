@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { CalendarDays, Camera, CheckCircle2, Clock3, FileText, FilterX, History, Pencil, Plus, Search, Upload, X } from "lucide-react";
 import F1Header from "../F1Header";
 import DispatchOverview from "./DispatchOverview";
-import { canPostVoucher, canUpdateDispatch, departmentFor, emptyProvince, guideLimit, periodFor, provinceFields, requestFields, shippingDepartments, statuses, transportKinds, usesTransportRuc, type Dispatch, type DispatchHistory } from "../../lib/dispatch";
+import { canPostVoucher, canUpdateDispatch, departmentFor, dispatchAttachmentTypes, emptyProvince, guideLimit, periodFor, provinceFields, requestFields, shippingDepartments, statuses, transportKinds, usesTransportRuc, type Dispatch, type DispatchHistory } from "../../lib/dispatch";
 import "./dispatch.css";
 
 const api = "/api/dispatches";
@@ -17,6 +17,10 @@ const textFields = ["coordinatorEntel", "coordinatorF1", "project", "site", "sit
 const routeOptions = ["Local", "Provincia", "Sin clasificar"] as const;
 type Mode = "request" | "status" | "voucher" | "details";
 type Coordinator = { organization: string; name: string };
+type Upload = { file: File; revision: number; id: string; mode: "status" | "voucher"; key: string };
+const mimeByExtension: Record<string, string> = {
+  pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", heic: "image/heic", heif: "image/heif",
+};
 
 function AttachmentField({ label, savedName, selected, required, disabled, onChange }: {
   label: string; savedName?: string | null; selected: File | null; required: boolean;
@@ -46,7 +50,7 @@ function AttachmentField({ label, savedName, selected, required, disabled, onCha
     </div>
     {selected ? <p className="dispatch-attachment-name" role="status">Seleccionado: {selected.name}</p>
       : savedName && <p className="dispatch-attachment-name">Adjunto actual: {savedName}</p>}
-    <small id="dispatch-attachment-help">Foto o PDF · Máximo 3 MB{required ? " · Obligatorio" : ""}</small>
+    <small id="dispatch-attachment-help">Foto o PDF · Máximo 25 MB{required ? " · Obligatorio" : ""}</small>
   </div>;
 }
 
@@ -99,6 +103,7 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const editor = useRef<HTMLDialogElement>(null);
+  const pendingUpload = useRef<Upload | null>(null);
   const editingId = draft?.id;
   const { from, to } = periodFor(day, weekly);
 
@@ -134,6 +139,7 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
   }
 
   function open(row: Dispatch, nextMode: Mode) {
+    pendingUpload.current = null;
     setDraft(nextMode === "status" && role === "ALMACEN" ? { ...row, status: "Despachado" } : row);
     setMode(nextMode);
     setAttachment(null);
@@ -142,6 +148,7 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
   }
 
   function close() {
+    pendingUpload.current = null;
     setDraft(null);
     setAttachment(null);
     setError("");
@@ -154,13 +161,32 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
     try {
       if (!attachment && mode === "status" && needsGuide) throw new Error("Adjunta la guía de remisión para confirmar el despacho.");
       if (!attachment && mode === "voucher" && !draft.voucherName) throw new Error("Adjunta el voucher de envío.");
-      if (attachment && attachment.size > guideLimit) throw new Error("El archivo supera los 3 MB.");
+      if (attachment && attachment.size > guideLimit) throw new Error("El archivo supera los 25 MB.");
       const body = new FormData();
       body.set("mode", mode);
       const key = { id: draft.id, revision: draft.revision };
       const plan = { ...draft, pickupKey: undefined, guideName: undefined, voucherName: undefined };
       body.set("dispatch", JSON.stringify(mode === "request" ? plan : mode === "status" ? { ...key, status: draft.status } : { ...key, pickupKey: draft.pickupKey }));
-      if (attachment) body.set("attachment", attachment);
+      if (attachment && (mode === "voucher" || (mode === "status" && draft.status === "Despachado"))) {
+        const cached = pendingUpload.current;
+        let uploadKey = cached?.file === attachment && cached.revision === draft.revision && cached.id === draft.id && cached.mode === mode
+          ? cached.key : undefined;
+        if (!uploadKey) {
+          const mime = dispatchAttachmentTypes.find(value => value === attachment.type)
+            ?? mimeByExtension[attachment.name.split(".").pop()?.toLowerCase() ?? ""];
+          if (!mime) throw new Error("Selecciona una foto o un archivo PDF válido.");
+          const ticket = await request<{ key: string; signedUrl: string }>("?upload", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...key, mode, mime, size: attachment.size }),
+          });
+          const uploaded = await fetch(ticket.signedUrl, { method: "PUT", headers: { "Content-Type": mime, "x-upsert": "false" }, body: attachment });
+          if (!uploaded.ok) throw new Error("No se pudo subir el archivo. Intenta nuevamente.");
+          uploadKey = ticket.key;
+          pendingUpload.current = { file: attachment, ...key, mode, key: uploadKey };
+        }
+        const filename = Array.from(attachment.name).slice(0, 180).join("") || "Adjunto";
+        body.set("uploadedAttachment", JSON.stringify({ key: uploadKey, name: filename, size: attachment.size }));
+      }
       await request<Dispatch>("", { method: "POST", body });
       if (draft.day < from || draft.day > to) setDay(draft.day);
       setHistory(null);

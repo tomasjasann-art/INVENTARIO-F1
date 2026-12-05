@@ -66,7 +66,9 @@ export const requestFields = {
   ruc: "RUC de la contrata", site: "Site", siteAddress: "Dirección del site", day: "Fecha de despacho",
   consignees: "Consignatarios", transportKind: "Tipo de transporte",
 } as const;
-export const guideLimit = 3 * 1024 * 1024;
+export const guideLimit = 25 * 1024 * 1024;
+export const dispatchBucket = "f1-despachos-preview";
+export const dispatchAttachmentTypes = ["application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"] as const;
 export function dispatchRole(role: string) {
   return role === "SOLO_LECTURA" || canUpdateDispatch(role);
 }
