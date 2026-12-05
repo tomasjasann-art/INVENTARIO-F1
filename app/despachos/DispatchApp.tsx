@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarDays, CheckCircle2, Clock3, FileText, FilterX, History, Pencil, Plus, Search, X } from "lucide-react";
+import { CalendarDays, CheckCircle2, Clock3, FileText, FilterX, History, Pencil, Plus, Search, Upload, X } from "lucide-react";
 import F1Header from "../F1Header";
 import DispatchOverview from "./DispatchOverview";
 import { canPostVoucher, canUpdateDispatch, departmentFor, emptyProvince, guideLimit, periodFor, provinceFields, requestFields, shippingDepartments, statuses, transportKinds, usesTransportRuc, type Dispatch, type DispatchHistory } from "../../lib/dispatch";
@@ -17,6 +17,25 @@ const textFields = ["coordinatorEntel", "coordinatorF1", "project", "site", "sit
 const routeOptions = ["Local", "Provincia", "Sin clasificar"] as const;
 type Mode = "request" | "status" | "voucher" | "details";
 type Coordinator = { organization: string; name: string };
+
+function AttachmentField({ label, savedName, selected, required, disabled, onChange }: {
+  label: string; savedName?: string | null; selected: File | null; required: boolean;
+  disabled: boolean; onChange: (file: File | null) => void;
+}) {
+  return <div className="dispatch-attachment">
+    <label>
+      <span>{label}</span>
+      <span className="dispatch-file-picker">
+        <input type="file" accept={accept} required={required} disabled={disabled}
+          aria-label={label} aria-describedby="dispatch-attachment-help" onChange={event => onChange(event.target.files?.[0] ?? null)} />
+        <span aria-hidden="true"><Upload size={17} /> {savedName || selected ? "Cambiar archivo" : "Seleccionar archivo"}</span>
+      </span>
+    </label>
+    {selected ? <p className="dispatch-attachment-name" role="status">Seleccionado: {selected.name}</p>
+      : savedName && <p className="dispatch-attachment-name">Adjunto actual: {savedName}</p>}
+    <small id="dispatch-attachment-help">Foto o PDF · Máximo 3 MB{required ? " · Obligatorio" : ""}</small>
+  </div>;
+}
 
 function newRequest(day: string): Dispatch {
   return { id: crypto.randomUUID(), revision: 0, day, time: "", site: "", project: "", destination: "",
@@ -257,11 +276,15 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
       <dialog ref={editor} className={`dispatch-panel dispatch-editor ${mode === "request" ? "" : "dispatch-editor-small"}`} aria-labelledby="dispatch-dialog-title"
         onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
         {draft && <form onSubmit={event => { event.preventDefault(); void save(); }}>
-          <div className="dispatch-dialog-head">
+          <header className="dispatch-dialog-head">
             <h2 id="dispatch-dialog-title">{mode === "details" ? "Detalle de la solicitud" : mode === "status" ? "Confirmar estado" : mode === "voucher" ? "Evidencia de envío" : draft.revision ? "Editar solicitud" : "Nueva solicitud"}</h2>
             <button type="button" className="dispatch-icon" disabled={busy} aria-label="Cerrar ventana" onClick={close}><X size={18} aria-hidden /></button>
-          </div>
-          {mode !== "request" && <p>{draft.site} · {dateFormat.format(new Date(draft.day))}</p>}
+          </header>
+          <div className="dispatch-dialog-body">
+          {mode !== "request" && <div className="dispatch-dialog-context">
+            <strong>{draft.site}</strong>
+            <span><CalendarDays size={15} aria-hidden /> {dateFormat.format(new Date(draft.day))}</span>
+          </div>}
           {issue}
           {mode === "details" && <dl className="dispatch-detail">
             {[...Object.entries(requestFields).filter(([field]) => field !== "day" && field !== "site").map(([field, label]) =>
@@ -337,25 +360,23 @@ export default function DispatchApp({ today, name, role, signOut, editable }: {
               </div>
             </fieldset>}
           </>}
-          {mode === "status" && <div className="dispatch-inputs">
+          {mode === "status" && <div className="dispatch-inputs dispatch-dialog-stack">
             <label>Estado<select value={draft.status} onChange={event => {
               setAttachment(null);
               setDraft({ ...draft, status: event.target.value as Dispatch["status"] });
             }}>
               {(role === "ALMACEN" ? ["Despachado"] : statuses).map(status => <option key={status}>{status}</option>)}
             </select></label>
-            {draft.status === "Despachado" && <label>Guía de remisión (GR)
-              <input type="file" accept={accept} required={needsGuide} onChange={event => setAttachment(event.target.files?.[0] ?? null)} />
-              <small>Foto o PDF, hasta 3 MB.{draft.guideName && !needsGuide ? ` Adjunta: ${draft.guideName}` : ""}</small>
-            </label>}
+            {draft.status === "Despachado" && <AttachmentField label="Guía de remisión (GR)" savedName={needsGuide ? null : draft.guideName}
+              required={needsGuide} selected={attachment} disabled={busy} onChange={setAttachment} />}
           </div>}
-          {mode === "voucher" && <div className="dispatch-inputs">
-            <label>Voucher de envío<input type="file" accept={accept} required={!draft.voucherName}
-              onChange={event => setAttachment(event.target.files?.[0] ?? null)} />
-              <small>{draft.voucherName || "Foto o PDF, hasta 3 MB."}</small></label>
+          {mode === "voucher" && <div className="dispatch-inputs dispatch-dialog-stack">
+            <AttachmentField label="Voucher de envío" savedName={draft.voucherName} required={!draft.voucherName}
+              selected={attachment} disabled={busy} onChange={setAttachment} />
             <label>Clave de recojo<input required maxLength={100} value={draft.pickupKey ?? ""} autoComplete="off"
               onChange={event => setDraft({ ...draft, pickupKey: event.target.value })} /></label>
           </div>}
+          </div>
           {mode !== "details" && <div className="dispatch-actions dispatch-dialog-actions">
             <button type="button" disabled={busy} onClick={close}>Cancelar</button>
             <button type="submit" className="dispatch-primary" disabled={busy}>{busy ? "Guardando…" :
